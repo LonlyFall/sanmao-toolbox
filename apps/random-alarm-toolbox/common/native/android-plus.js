@@ -652,6 +652,11 @@ export function httpRequest() {
   return { ok: false, error: 'plus runtime uses uni.request' };
 }
 
+/** HBuilderX 运行时没有桌面小组件 */
+export function syncWidget() {
+  return { ok: false };
+}
+
 /** HBuilderX 运行时没有文件选择器的等价能力，只能跟随系统闹铃 */
 export function setToneHandler() {}
 

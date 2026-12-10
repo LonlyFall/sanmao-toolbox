@@ -197,6 +197,12 @@ export function httpRequest(opts = {}) {
   return { ok: !!(r && r.ok !== false), error: (r && r.error) || '' };
 }
 
+/** 把待办摘要推给桌面小组件（数据落在 SharedPreferences） */
+export function syncWidget(data = {}) {
+  const r = call('widget', { count: data.count || 0, first: data.first || '' });
+  return { ok: !!(r && r.ok !== false) };
+}
+
 let toneHandler = null;
 
 if (typeof window !== 'undefined') {

@@ -86,6 +86,19 @@ public class NativeBridge {
                 case "requestNotification":
                     activity.requestNotificationPermission();
                     return ok();
+                case "widget":
+                    activity.getSharedPreferences("mmbox_widget", Context.MODE_PRIVATE)
+                            .edit()
+                            .putInt("count", p.optInt("count", 0))
+                            .putString("first", p.optString("first", ""))
+                            .apply();
+                    activity.runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            TodoWidgetProvider.refresh(activity);
+                        }
+                    });
+                    return ok();
                 case "http":
                     httpAsync(p.optString("id", ""),
                             p.optString("url", ""),

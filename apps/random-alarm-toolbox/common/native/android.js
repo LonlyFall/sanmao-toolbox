@@ -51,6 +51,8 @@ export const pickRingtone = (...a) => impl.pickRingtone(...a);
 export const resetRingtone = (...a) => impl.resetRingtone(...a);
 export const setToneHandler = (...a) => impl.setToneHandler(...a);
 
+export const syncWidget = (...a) => impl.syncWidget(...a);
+
 export const httpAvailable = (...a) => impl.httpAvailable(...a);
 export const httpRequest = (...a) => impl.httpRequest(...a);
 export const stopRinging = (...a) => impl.stopRinging(...a);

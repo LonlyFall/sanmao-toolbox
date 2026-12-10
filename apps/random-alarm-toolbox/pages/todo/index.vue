@@ -75,6 +75,7 @@ import * as store from '../../common/store/todo-store.js';
 import { createAgent } from '../../common/agent/client.js';
 import { postJSON } from '../../common/agent/http.js';
 import { statusBarHeight, toast } from '../../common/ui.js';
+import * as native from '../../common/native/android.js';
 
 const WEEK = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
 
@@ -111,6 +112,11 @@ export default {
     sync() {
       this.todos = store.state.todos.slice();
       this.cfgReady = store.isConfigured();
+      // 桌面小组件读不到 localStorage，摘要要推给原生
+      const open = this.todos.filter((t) => t.status === 'open');
+      if (native.syncWidget) {
+        native.syncWidget({ count: open.length, first: open.length ? open[0].title : '' });
+      }
     },
     back() {
       uni.navigateBack({ delta: 1 });

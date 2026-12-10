@@ -160,26 +160,18 @@ CHANGELOG.md                版本更新记录
 <!-- auto:begin 由 .github/workflows/update-readme.yml 生成，改动会在下次 push 时被覆盖 -->
 ## 最近更新
 
-当前版本 **1.2.0**（Android 1.1.2 · 契约 v1.5.0）。
+当前版本 **1.3.0**（Android 1.1.3 · 契约 v1.5.0）。
 
-### 1.2.0（2026-12-10）
+### 1.3.0（2026-12-10）
 
 #### 新增
 
-- **用户库**：SQLite 存储账号，`scrypt` 派生密码 + 每用户随机盐，Bearer 会话 30 天过期
-- **地点词典（L1）**：`alias` / `meaning`，同一用户的同名地点是更新而非新增
-- **知识库（L2）**：文档切片（300 字 / 50 重叠）、向量与关键词双路检索、按 `user_id` 隔离
-- `docs/USER-API.md`：接口、表结构、安全说明
-- 测试：`user-api.test.mjs`（19 项）、`kb-api.test.mjs`（15 项）、`kb-vector.test.mjs`（6 项）
+- **待办速览桌面小组件**：显示未完成数量与首条待办，点击进入应用
+- 自适应图标（`mipmap-anydpi-v26`），避免在 OriginOS 等系统上被二次裁切
 
 #### 变更
 
-- 工具网关新增 `/api/*` 用户接口，与天气工具共用 7801 端口
-- 数据落盘到 `data/users.db`（已加入 .gitignore）
-
-#### 说明
-
-- 原设想"每个用户建一张地点表"改为单表 + `user_id`，避免表数量随用户数增长
+- 应用图标由深底橙条改为白绿配色（`#E8F6EF` / `#157A52`）
 
 完整历史见 [CHANGELOG.md](CHANGELOG.md)。
 
