@@ -30,3 +30,6 @@ Thumbs.db
 
 # 日志
 *.log
+
+# 本地数据库
+data/

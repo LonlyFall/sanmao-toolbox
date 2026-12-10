@@ -17,7 +17,10 @@
  */
 
 import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { fixtureFor } from './fixtures.mjs';
+import { createUserStore } from './user-store.mjs';
 
 const args = process.argv.slice(2);
 const hasFlag = (f) => args.includes(f);
@@ -59,6 +62,11 @@ const QWEATHER_CITY_ID = {
 };
 
 const cache = new Map();
+
+// 用户库：默认放在仓库根目录的 data/users.db，测试可用 MMBOX_DATA 指向临时目录
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const DATA_DIR = process.env.MMBOX_DATA || path.join(HERE, '..', 'data');
+const users = createUserStore(path.join(DATA_DIR, 'users.db'));
 
 // ---------- 时间 ----------
 
@@ -527,6 +535,88 @@ async function handleWeather(req, res) {
   return send(res, 200, payload);
 }
 
+function bearer(req) {
+  const h = String(req.headers.authorization || '');
+  return h.replace(/^Bearer\s+/i, '').trim();
+}
+
+function clientIp(req) {
+  const fwd = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  return fwd || String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+}
+
+/**
+ * 用户接口。业务错误一律 200 + ok:false，和工具网关保持一致，
+ * 客户端只需要看 error.code。
+ */
+async function handleApi(req, res, url) {
+  const p = url.pathname;
+  const method = req.method;
+
+  let body = {};
+  if (method === 'POST' || method === 'PUT') {
+    try {
+      body = await readBody(req);
+    } catch (e) {
+      return send(res, 200, fail('BAD_REQUEST', 'JSON 解析失败'));
+    }
+  }
+
+  const token = bearer(req);
+
+  try {
+    if (method === 'POST' && p === '/api/register') {
+      const r = users.register(body);
+      return send(res, 200, { ok: true, user: r.user });
+    }
+
+    if (method === 'POST' && p === '/api/login') {
+      const r = users.login({
+        account: body.account,
+        password: body.password,
+        ip: clientIp(req),
+        ua: req.headers['user-agent']
+      });
+      return send(res, 200, { ok: true, token: r.token, user: r.user, aliases: r.aliases });
+    }
+
+    if (method === 'POST' && p === '/api/logout') {
+      users.logout(token);
+      return send(res, 200, { ok: true });
+    }
+
+    const user = users.userByToken(token);
+    if (!user) {
+      return send(res, 200, fail('UNAUTHORIZED', '请先登录'));
+    }
+
+    if (method === 'GET' && p === '/api/me') {
+      return send(res, 200, { ok: true, user, aliases: users.listAliases(user.id) });
+    }
+
+    if (method === 'GET' && p === '/api/aliases') {
+      return send(res, 200, { ok: true, aliases: users.listAliases(user.id) });
+    }
+
+    if (method === 'POST' && p === '/api/aliases') {
+      const alias = users.upsertAlias(user.id, body.alias, body.meaning);
+      return send(res, 200, { ok: true, alias });
+    }
+
+    const del = /^\/api\/aliases\/(\d+)$/.exec(p);
+    if (method === 'DELETE' && del) {
+      const removed = users.removeAlias(user.id, del[1]);
+      return send(res, 200, removed
+        ? { ok: true }
+        : fail('NOT_FOUND', '没有这条地点'));
+    }
+
+    return send(res, 404, fail('NOT_FOUND', '未知接口'));
+  } catch (e) {
+    return send(res, 200, fail(e.code || 'ERROR', e.message || '操作失败'));
+  }
+}
+
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
 
@@ -540,6 +630,10 @@ const server = http.createServer((req, res) => {
       openMeteo: OPEN_METEO_ON,
       today: todayShanghai()
     });
+  }
+
+  if (url.pathname.startsWith('/api/')) {
+    return handleApi(req, res, url);
   }
 
   if (req.method === 'POST' && url.pathname === '/tools/get_weather') {

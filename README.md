@@ -26,8 +26,11 @@ tools/                          模型侧的接入与验收工具
   agent-loop.test.mjs            ReAct 循环端到端测试
   live-check.mjs                 真模型 + 真数据的单条抽查
   tcp-forward.mjs                LM Studio 默认只绑回环时的转发器
+  user-store.mjs                 用户库（SQLite）：账号、会话、地点词典
+  user-api.test.mjs              用户接口测试
 
 contract.md                     模型接入契约（接口、提示词、验收标准）
+docs/USER-API.md                用户与地点词典接口说明
 docs/reports/                   验收报告
 ```
 
