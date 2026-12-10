@@ -21,6 +21,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fixtureFor } from './fixtures.mjs';
 import { createUserStore } from './user-store.mjs';
+import { chunkText, embedTexts, rankChunks, toBuffer } from './kb.mjs';
 
 const args = process.argv.slice(2);
 const hasFlag = (f) => args.includes(f);
@@ -67,6 +68,10 @@ const cache = new Map();
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = process.env.MMBOX_DATA || path.join(HERE, '..', 'data');
 const users = createUserStore(path.join(DATA_DIR, 'users.db'));
+
+// 可选的 embedding 服务（OpenAI 兼容 /v1/embeddings）；不配就走中文二元词检索
+const EMBED_BASE = process.env.EMBED_BASE || '';
+const EMBED_MODEL = process.env.EMBED_MODEL || '';
 
 // ---------- 时间 ----------
 
@@ -603,6 +608,67 @@ async function handleApi(req, res, url) {
       return send(res, 200, { ok: true, alias });
     }
 
+    if (method === 'POST' && p === '/api/kb/documents') {
+      const text = String(body.text || '');
+      if (!text.trim()) return send(res, 200, fail('BAD_DOC', '内容不能为空'));
+      const pieces = chunkText(text);
+      if (!pieces.length) return send(res, 200, fail('BAD_DOC', '切不出片段'));
+
+      const docId = users.createDoc(user.id, body.title || '未命名', body.source || 'manual');
+      const ids = users.addChunks(user.id, docId, pieces);
+
+      let embedded = 0;
+      if (EMBED_BASE) {
+        try {
+          const vecs = await embedTexts(EMBED_BASE, EMBED_MODEL, pieces);
+          if (vecs && vecs.length === pieces.length) {
+            vecs.forEach((v, i) => {
+              users.saveEmbedding(user.id, ids[i], toBuffer(v));
+              embedded += 1;
+            });
+          }
+        } catch (e) {
+          /* 拿不到向量就保留关键词检索 */
+        }
+      }
+
+      return send(res, 200, { ok: true, doc: { id: docId, chunks: pieces.length, embedded } });
+    }
+
+    if (method === 'GET' && p === '/api/kb/documents') {
+      return send(res, 200, { ok: true, documents: users.listDocs(user.id), embed: !!EMBED_BASE });
+    }
+
+    const kbDel = /^\/api\/kb\/documents\/(\d+)$/.exec(p);
+    if (method === 'DELETE' && kbDel) {
+      const removed = users.removeDoc(user.id, kbDel[1]);
+      return send(res, 200, removed ? { ok: true } : fail('NOT_FOUND', '没有这份文档'));
+    }
+
+    if (method === 'POST' && p === '/api/kb/search') {
+      const query = String(body.query || '').trim();
+      if (!query) return send(res, 200, fail('BAD_QUERY', '查询不能为空'));
+
+      let qvec = null;
+      if (EMBED_BASE) {
+        try {
+          const v = await embedTexts(EMBED_BASE, EMBED_MODEL, [query]);
+          qvec = v && v[0] ? v[0] : null;
+        } catch (e) {
+          /* 退回关键词 */
+        }
+      }
+
+      // 关键：只取当前用户的片段，SQL 层已经按 user_id 过滤
+      const chunks = users.chunksForUser(user.id);
+      const hits = rankChunks(chunks, query, qvec, Number(body.topK) || 3);
+      return send(res, 200, {
+        ok: true,
+        mode: hits.length ? hits[0].mode : (EMBED_BASE ? 'vector' : 'keyword'),
+        hits
+      });
+    }
+
     const del = /^\/api\/aliases\/(\d+)$/.exec(p);
     if (method === 'DELETE' && del) {
       const removed = users.removeAlias(user.id, del[1]);
@@ -628,6 +694,7 @@ const server = http.createServer((req, res) => {
       amap: !!AMAP_KEY,
       qweather: !!QWEATHER_KEY,
       openMeteo: OPEN_METEO_ON,
+      embed: !!EMBED_BASE,
       today: todayShanghai()
     });
   }

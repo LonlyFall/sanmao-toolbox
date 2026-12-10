@@ -28,6 +28,9 @@ tools/                          模型侧的接入与验收工具
   tcp-forward.mjs                LM Studio 默认只绑回环时的转发器
   user-store.mjs                 用户库（SQLite）：账号、会话、地点词典
   user-api.test.mjs              用户接口测试
+  kb.mjs                         文档切片与检索（向量 / 关键词双路）
+  kb-api.test.mjs                知识库接口测试
+  kb-vector.test.mjs             向量检索链路测试
 
 contract.md                     模型接入契约（接口、提示词、验收标准）
 docs/USER-API.md                用户与地点词典接口说明

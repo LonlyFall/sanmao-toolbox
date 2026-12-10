@@ -83,6 +83,29 @@ export function createUserStore(dbFile) {
     );
 
     CREATE INDEX IF NOT EXISTS idx_alias_user ON place_alias(user_id);
+
+    CREATE TABLE IF NOT EXISTS kb_doc (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id    INTEGER NOT NULL,
+      title      TEXT NOT NULL,
+      source     TEXT,
+      created_at INTEGER NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS kb_chunk (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      doc_id     INTEGER NOT NULL,
+      user_id    INTEGER NOT NULL,
+      seq        INTEGER NOT NULL,
+      text       TEXT NOT NULL,
+      embedding  BLOB,
+      created_at INTEGER NOT NULL,
+      FOREIGN KEY (doc_id) REFERENCES kb_doc(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_chunk_user ON kb_chunk(user_id);
+    CREATE INDEX IF NOT EXISTS idx_chunk_doc ON kb_chunk(doc_id);
   `);
 
   const q = {
@@ -112,7 +135,26 @@ export function createUserStore(dbFile) {
     updateAlias: db.prepare(
       'UPDATE place_alias SET meaning = ?, updated_at = ? WHERE user_id = ? AND id = ?'
     ),
-    deleteAlias: db.prepare('DELETE FROM place_alias WHERE user_id = ? AND id = ?')
+    deleteAlias: db.prepare('DELETE FROM place_alias WHERE user_id = ? AND id = ?'),
+    insertDoc: db.prepare(
+      'INSERT INTO kb_doc (user_id, title, source, created_at) VALUES (?, ?, ?, ?)'
+    ),
+    docById: db.prepare('SELECT * FROM kb_doc WHERE id = ?'),
+    docs: db.prepare(
+      `SELECT d.id, d.title, d.source, d.created_at,
+              (SELECT COUNT(*) FROM kb_chunk c WHERE c.doc_id = d.id) AS chunks
+         FROM kb_doc d WHERE d.user_id = ? ORDER BY d.id DESC`
+    ),
+    deleteDoc: db.prepare('DELETE FROM kb_doc WHERE user_id = ? AND id = ?'),
+    insertChunk: db.prepare(
+      'INSERT INTO kb_chunk (doc_id, user_id, seq, text, embedding, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+    ),
+    chunksOfUser: db.prepare(
+      `SELECT c.id, c.doc_id, c.seq, c.text, c.embedding, d.title
+         FROM kb_chunk c JOIN kb_doc d ON d.id = c.doc_id
+        WHERE c.user_id = ?`
+    ),
+    setChunkEmbedding: db.prepare('UPDATE kb_chunk SET embedding = ? WHERE id = ? AND user_id = ?')
   };
 
   function publicUser(row) {
@@ -215,6 +257,39 @@ export function createUserStore(dbFile) {
     return r.changes > 0;
   }
 
+  function createDoc(userId, title, source) {
+    const now = Date.now();
+    const r = q.insertDoc.run(userId, String(title || '未命名').slice(0, 100), source || '', now);
+    return Number(r.lastInsertRowid);
+  }
+
+  function addChunks(userId, docId, chunks) {
+    const now = Date.now();
+    const ids = [];
+    chunks.forEach((text, i) => {
+      const r = q.insertChunk.run(docId, userId, i, text, null, now);
+      ids.push(Number(r.lastInsertRowid));
+    });
+    return ids;
+  }
+
+  function listDocs(userId) {
+    return q.docs.all(userId);
+  }
+
+  function removeDoc(userId, docId) {
+    return q.deleteDoc.run(userId, Number(docId)).changes > 0;
+  }
+
+  /** 只返回该用户的片段——检索必须在 SQL 层就隔离开 */
+  function chunksForUser(userId) {
+    return q.chunksOfUser.all(userId);
+  }
+
+  function saveEmbedding(userId, chunkId, buf) {
+    q.setChunkEmbedding.run(buf, chunkId, userId);
+  }
+
   function close() {
     try {
       db.close();
@@ -223,5 +298,10 @@ export function createUserStore(dbFile) {
     }
   }
 
-  return { register, login, userByToken, logout, listAliases, upsertAlias, removeAlias, close };
+  return {
+    register, login, userByToken, logout,
+    listAliases, upsertAlias, removeAlias,
+    createDoc, addChunks, listDocs, removeDoc, chunksForUser, saveEmbedding,
+    close
+  };
 }
