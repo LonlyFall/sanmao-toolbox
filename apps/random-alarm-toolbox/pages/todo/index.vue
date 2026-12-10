@@ -1,0 +1,434 @@
+<template>
+  <view class="page todo">
+    <view :style="{ height: statusBar + 'px' }"></view>
+
+    <view class="top">
+      <view class="top-side" @click="back"><text class="back">‹</text></view>
+      <text class="top-title">智能待办</text>
+      <view class="top-side right" @click="goSettings"><text class="gear">设置</text></view>
+    </view>
+
+    <view v-if="!cfgReady" class="banner" @click="goSettings">
+      <text>还没配置模型地址，点这里设置</text>
+    </view>
+
+    <view class="composer">
+      <input
+        class="input"
+        v-model="draft"
+        placeholder="记一件要做的事"
+        placeholder-class="ph"
+        confirm-type="done"
+        @confirm="submit"
+      />
+      <view class="add-btn" :class="{ 'add-on': !!draft.trim() }" @click="submit">
+        <text>添加</text>
+      </view>
+    </view>
+
+    <view class="list">
+      <view v-for="t in todos" :key="t.id" class="card" :class="{ 'card-done': t.status === 'done' }">
+        <view class="row">
+          <view class="check" :class="{ 'check-on': t.status === 'done' }" @click="toggle(t.id)">
+            <text v-if="t.status === 'done'" class="check-mark">✓</text>
+          </view>
+          <text class="title" :class="{ 'title-done': t.status === 'done' }">{{ t.title }}</text>
+          <text class="del" @click="del(t.id)">×</text>
+        </view>
+
+        <view v-if="t.suggestion && t.status !== 'done'" class="sug">
+          <text v-if="t.suggestion.state === 'pending'" class="sug-pending">正在想…</text>
+
+          <text
+            v-else-if="t.suggestion.state === 'ok' || t.suggestion.state === 'stale'"
+            class="sug-text"
+          >{{ t.suggestion.content }}</text>
+
+          <view v-else class="sug-fail">
+            <text class="fail-text">{{ errorText(t.suggestion) }}</text>
+            <text class="retry" @click="regenerate(t)">重试</text>
+          </view>
+
+          <view v-if="t.suggestion.state === 'ok' || t.suggestion.state === 'stale'" class="sug-foot">
+            <text class="sug-meta">{{ traceText(t.suggestion) }}</text>
+            <text v-if="t.suggestion.state === 'stale'" class="stale">待办已修改</text>
+          </view>
+        </view>
+
+        <view v-else-if="t.status !== 'done'" class="sug sug-none" @click="regenerate(t)">
+          <text class="sug-link">生成建议</text>
+        </view>
+      </view>
+
+      <view v-if="!todos.length" class="empty">
+        <text class="empty-title">还没有待办</text>
+        <text class="empty-sub">写一件要做的事，比如「明天去跑步」</text>
+      </view>
+    </view>
+
+    <view class="safe-bottom"></view>
+  </view>
+</template>
+
+<script>
+import * as store from '../../common/store/todo-store.js';
+import { createAgent } from '../../common/agent/client.js';
+import { postJSON } from '../../common/agent/http.js';
+import { statusBarHeight, toast } from '../../common/ui.js';
+
+const WEEK = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+
+function isoLocal(d) {
+  const p = (n) => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+}
+
+const ERROR_TEXT = {
+  NO_CONFIG: '还没配置模型地址',
+  MODEL_UNREACHABLE: '连不上电脑上的模型服务，检查地址和是否已启动',
+  MODEL_NOT_READY: '模型还没加载完，稍后再试',
+  MODEL_TIMEOUT: '模型响应太慢，稍后重试',
+  MAX_ROUNDS: '这次没想出合适建议，可以稍后重试',
+  BAD_RESPONSE: '模型返回的格式不对',
+  INTERRUPTED: '上次没生成完，重试一下'
+};
+
+export default {
+  data() {
+    return {
+      statusBar: statusBarHeight(),
+      draft: '',
+      todos: [],
+      cfgReady: false
+    };
+  },
+  onShow() {
+    // 只初始化一次：从设置页返回时重新 init 会把在途的建议误判为中断
+    if (!store.state.loaded) store.init();
+    this.sync();
+  },
+  methods: {
+    sync() {
+      this.todos = store.state.todos.slice();
+      this.cfgReady = store.isConfigured();
+    },
+    back() {
+      uni.navigateBack({ delta: 1 });
+    },
+    goSettings() {
+      uni.navigateTo({ url: '/pages/todo/settings' });
+    },
+    submit() {
+      const text = this.draft.trim();
+      if (!text) return;
+      const todo = store.add(text);
+      this.draft = '';
+      this.sync();
+      this.generate(todo);
+    },
+    toggle(id) {
+      store.toggleDone(id);
+      this.sync();
+    },
+    del(id) {
+      store.remove(id);
+      this.sync();
+    },
+    regenerate(todo) {
+      if (todo.suggestion && todo.suggestion.state === 'pending') return;
+      this.generate(todo);
+    },
+    errorText(sug) {
+      return ERROR_TEXT[sug.errorCode] || '生成失败，稍后重试';
+    },
+    traceText(sug) {
+      const t = sug.trace || {};
+      const parts = [];
+      parts.push(t.toolCalls && t.toolCalls.length ? '查了天气' : '直接回答');
+      if (t.latencyMs) parts.push((t.latencyMs / 1000).toFixed(1) + 's');
+      return parts.join(' · ');
+    },
+    async generate(todo) {
+      if (!store.isConfigured()) {
+        store.setSuggestion(todo.id, { state: 'failed', errorCode: 'NO_CONFIG', createdAt: Date.now() });
+        this.sync();
+        return;
+      }
+
+      store.setSuggestion(todo.id, { state: 'pending', createdAt: Date.now() });
+      this.sync();
+
+      const cfg = store.state.config;
+      const now = new Date();
+      const agent = createAgent({
+        modelBase: cfg.modelBase,
+        modelName: cfg.modelName || 'qwen3.5-9b',
+        gatewayBase: cfg.gatewayBase,
+        city: cfg.city || '广州',
+        today: isoLocal(now),
+        weekday: WEEK[now.getDay()],
+        postJSON
+      });
+
+      const r = await agent.suggest({ title: todo.title, note: todo.note });
+
+      if (r.ok) {
+        store.setSuggestion(todo.id, {
+          state: 'ok',
+          content: r.content,
+          trace: r.trace,
+          createdAt: Date.now()
+        });
+      } else {
+        store.setSuggestion(todo.id, {
+          state: 'failed',
+          errorCode: r.errorCode,
+          trace: r.trace,
+          createdAt: Date.now()
+        });
+        if (r.errorCode !== 'MODEL_UNREACHABLE') toast(this.errorText({ errorCode: r.errorCode }));
+      }
+      this.sync();
+    }
+  }
+};
+</script>
+
+<style scoped>
+.todo {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  padding: 0 28rpx;
+  background: #f5f4f1;
+}
+
+.top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 84rpx;
+}
+
+.top-side {
+  width: 110rpx;
+  display: flex;
+  align-items: center;
+}
+
+.top-side.right {
+  justify-content: flex-end;
+}
+
+.back {
+  font-size: 48rpx;
+  color: #16181a;
+  line-height: 1;
+}
+
+.gear {
+  font-size: 23rpx;
+  color: #8a8e92;
+}
+
+.top-title {
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #16181a;
+}
+
+.banner {
+  margin-top: 6rpx;
+  padding: 18rpx 22rpx;
+  border-radius: 18rpx;
+  background: #fff4ec;
+  border: 1rpx solid #f6d9c8;
+}
+
+.banner text {
+  font-size: 22rpx;
+  color: #b4522a;
+}
+
+.composer {
+  display: flex;
+  align-items: center;
+  margin-top: 22rpx;
+  padding: 14rpx 14rpx 14rpx 24rpx;
+  background: #ffffff;
+  border: 1rpx solid #edeae4;
+  border-radius: 26rpx;
+}
+
+.input {
+  flex: 1;
+  font-size: 27rpx;
+  color: #16181a;
+  height: 56rpx;
+}
+
+.ph {
+  color: #b6b4af;
+}
+
+.add-btn {
+  height: 60rpx;
+  padding: 0 30rpx;
+  border-radius: 30rpx;
+  background: #f1efea;
+  display: flex;
+  align-items: center;
+  font-size: 24rpx;
+  color: #b0b2b4;
+}
+
+.add-on {
+  background: #16181a;
+  color: #ffffff;
+}
+
+.list {
+  flex: 1;
+  margin-top: 26rpx;
+}
+
+.card {
+  background: #ffffff;
+  border: 1rpx solid #edeae4;
+  border-radius: 26rpx;
+  padding: 24rpx 24rpx 20rpx;
+  margin-bottom: 18rpx;
+}
+
+.card-done {
+  opacity: 0.62;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+}
+
+.check {
+  width: 34rpx;
+  height: 34rpx;
+  border-radius: 50%;
+  border: 2rpx solid #d6d2ca;
+  margin-right: 16rpx;
+  flex-shrink: 0;
+}
+
+.check-on {
+  background: #16181a;
+  border-color: #16181a;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.check-mark {
+  font-size: 20rpx;
+  color: #ffffff;
+  line-height: 1;
+}
+
+.title {
+  flex: 1;
+  font-size: 27rpx;
+  color: #16181a;
+  line-height: 1.5;
+}
+
+.title-done {
+  text-decoration: line-through;
+  color: #9a9d9f;
+}
+
+.del {
+  width: 44rpx;
+  text-align: right;
+  font-size: 32rpx;
+  color: #c9c6c0;
+}
+
+.sug {
+  margin-top: 16rpx;
+  padding-top: 16rpx;
+  border-top: 1rpx solid #f2efe9;
+}
+
+.sug-pending {
+  font-size: 23rpx;
+  color: #a8abae;
+}
+
+.sug-text {
+  font-size: 24rpx;
+  color: #4a4d50;
+  line-height: 1.75;
+}
+
+.sug-fail {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.fail-text {
+  flex: 1;
+  font-size: 22rpx;
+  color: #b4522a;
+  line-height: 1.6;
+}
+
+.retry {
+  font-size: 22rpx;
+  color: #d8481f;
+  margin-left: 16rpx;
+}
+
+.sug-foot {
+  display: flex;
+  align-items: center;
+  margin-top: 12rpx;
+}
+
+.sug-meta {
+  font-size: 19rpx;
+  color: #b0b2b4;
+}
+
+.stale {
+  font-size: 19rpx;
+  color: #b08a78;
+  margin-left: 12rpx;
+}
+
+.sug-none {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.sug-link {
+  font-size: 22rpx;
+  color: #8a8e92;
+}
+
+.empty {
+  margin-top: 120rpx;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.empty-title {
+  font-size: 26rpx;
+  color: #6e7276;
+}
+
+.empty-sub {
+  margin-top: 10rpx;
+  font-size: 22rpx;
+  color: #b0b2b4;
+}
+</style>

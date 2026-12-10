@@ -1,0 +1,41 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.sanmao.toolbox'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.sanmao.toolbox"
+        minSdk 23
+        targetSdk 34
+        versionCode 7
+        versionName "1.1.2"
+    }
+
+    buildTypes {
+        debug {
+            minifyEnabled false
+        }
+        release {
+            minifyEnabled false
+            // 个人自用：release 也用 debug 证书签名，保证能直接安装
+            signingConfig signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
+
+dependencies {
+    // 纯 framework API，不依赖 androidx，装包体积可以压到 2MB 左右
+}

@@ -1,0 +1,754 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>随机闹钟 · 算法实验室</title>
+<style>
+  :root {
+    --bg: #f5f4f1;
+    --card: #ffffff;
+    --ink: #16181a;
+    --sub: #6e7276;
+    --faint: #a2a5a8;
+    --line: #eae7e1;
+    --accent: #f0562b;
+    --accent-soft: #ffede5;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--ink); }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Source Han Sans SC",
+      "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    line-height: 1.55;
+  }
+  .mono { font-family: "SF Mono", "Roboto Mono", Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 44px 28px 80px; }
+
+  header .brand { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--faint); letter-spacing: 2px; }
+  .mark { width: 26px; height: 26px; border-radius: 8px; background: var(--ink); color: #ff8b5e;
+          display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 700; }
+  h1 { font-size: 38px; line-height: 1.25; margin: 18px 0 10px; letter-spacing: -0.5px; }
+  .lede { margin: 0; max-width: 720px; color: var(--sub); font-size: 15px; }
+
+  .layout { display: grid; grid-template-columns: 320px 1fr; gap: 22px; margin-top: 32px; align-items: start; }
+  @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } h1 { font-size: 30px; } }
+
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 18px; }
+  .panel { padding: 20px 20px 24px; position: sticky; top: 24px; }
+  @media (max-width: 900px) { .panel { position: static; } }
+
+  .field { padding: 14px 0; border-bottom: 1px solid #f4f1ec; }
+  .field:last-child { border-bottom: none; }
+  .field > label { display: flex; justify-content: space-between; align-items: baseline;
+                   font-size: 13px; color: var(--sub); margin-bottom: 10px; }
+  .field b { color: var(--accent); font-size: 14px; font-weight: 600; }
+
+  .seg { display: flex; gap: 6px; }
+  .seg button {
+    flex: 1; border: 1px solid var(--line); background: #faf9f6; color: var(--sub);
+    padding: 8px 4px; border-radius: 10px; font-size: 12px; cursor: pointer; font-family: inherit;
+    transition: all .15s ease;
+  }
+  .seg button:hover { border-color: #d8d3ca; }
+  .seg button.on { background: var(--ink); border-color: var(--ink); color: #fff; }
+
+  input[type="range"] { -webkit-appearance: none; width: 100%; height: 3px; border-radius: 2px;
+                        background: #e9e5de; outline: none; }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%;
+    background: var(--ink); border: 3px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.22); cursor: pointer;
+  }
+  .hint { font-size: 11px; color: var(--faint); margin-top: 8px; }
+
+  .stage { display: flex; flex-direction: column; gap: 18px; }
+  .chart-card { padding: 18px 18px 10px; }
+  .chart-head { display: flex; justify-content: space-between; align-items: flex-start; padding: 0 4px 8px; }
+  .chart-head h2 { margin: 0; font-size: 16px; }
+  .chart-head p { margin: 2px 0 0; font-size: 12px; color: var(--faint); }
+  .ghost-btn { border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 7px 16px;
+               font-size: 12px; color: var(--ink); cursor: pointer; font-family: inherit; }
+  .ghost-btn:hover { background: #faf9f6; }
+  canvas { display: block; width: 100%; }
+
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  @media (max-width: 640px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+  .stat { padding: 14px 16px; }
+  .stat .k { font-size: 11px; color: var(--faint); letter-spacing: .5px; }
+  .stat .v { font-size: 22px; font-weight: 600; margin-top: 2px; white-space: nowrap; }
+  .stat .v.sm { font-size: 17px; letter-spacing: -0.3px; }
+  .stat .s { font-size: 11px; color: var(--faint); margin-top: 2px; }
+
+  .compare { padding: 20px; }
+  .compare h2 { margin: 0 0 4px; font-size: 15px; }
+  .compare p.sub { margin: 0 0 14px; font-size: 12px; color: var(--faint); }
+  .cmp-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  @media (max-width: 640px) { .cmp-grid { grid-template-columns: 1fr; } }
+  .cmp-item { border: 1px solid var(--line); border-radius: 12px; padding: 12px 12px 8px; }
+  .cmp-item.on { border-color: var(--accent); background: #fffaf7; }
+  .cmp-title { font-size: 12px; font-weight: 600; display: flex; justify-content: space-between; }
+  .cmp-title span { color: var(--faint); font-weight: 400; }
+  .cmp-note { font-size: 11px; color: var(--faint); margin-top: 4px; line-height: 1.5; }
+
+  .week { padding: 20px; }
+  .week h2 { margin: 0 0 14px; font-size: 15px; }
+  .week-row { display: grid; grid-template-columns: 52px 1fr 64px 66px; gap: 12px; align-items: center;
+              padding: 9px 0; border-top: 1px solid #f4f1ec; font-size: 13px; }
+  .week-row:first-of-type { border-top: none; }
+  .day { color: var(--sub); font-size: 12px; }
+  .track { position: relative; height: 6px; border-radius: 3px; background: #f1eee8; overflow: visible; }
+  .track .band { position: absolute; top: 0; height: 6px; background: #e6e1d8; border-radius: 3px; }
+  .track .dot { position: absolute; top: -4px; width: 14px; height: 14px; border-radius: 50%;
+                background: var(--accent); border: 3px solid #fff; box-shadow: 0 1px 3px rgba(240,86,43,.4); }
+  .t { text-align: right; font-weight: 600; }
+  .delta { text-align: right; color: var(--faint); font-size: 11px; }
+
+  .notes { padding: 22px 24px; }
+  .notes h2 { margin: 0 0 10px; font-size: 15px; }
+  .notes ol { margin: 0; padding-left: 20px; color: var(--sub); font-size: 13px; }
+  .notes li { margin-bottom: 7px; }
+  .notes b { color: var(--ink); }
+  footer { margin-top: 28px; font-size: 11px; color: #bcbab5; text-align: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand"><span class="mark">三</span> MMBOX · 随机闹钟</div>
+    <h1>偏后随机，是怎么抽的</h1>
+    <p class="lede">
+      在「最早 ~ 最晚」之间随机响铃，难点不在随机，而在<b>随机得像个正常人的午睡</b>。
+      下面是 App 里真正使用的算法：拖动参数，看直方图怎么变。
+    </p>
+  </header>
+
+  <div class="layout">
+    <aside class="panel card">
+      <div class="field">
+        <label>起床窗口</label>
+        <div class="seg" id="windowSeg">
+          <button data-min="45">45 分钟</button>
+          <button data-min="60" class="on">60 分钟</button>
+          <button data-min="90">90 分钟</button>
+        </div>
+        <div class="hint" id="windowHint">13:00 — 14:00</div>
+      </div>
+
+      <div class="field">
+        <label>策略</label>
+        <div class="seg" id="stratSeg" style="flex-wrap: wrap;">
+          <button data-id="beta" class="on">偏后钟形</button>
+          <button data-id="tri">三点偏后</button>
+          <button data-id="power">递增偏后</button>
+          <button data-id="uniform">均匀随机</button>
+        </div>
+        <div class="hint" id="stratHint">Beta 分布，a = 重心 × 集中度</div>
+      </div>
+
+      <div class="field" id="meanField">
+        <label>重心位置 <b id="vMean">68%</b></label>
+        <input type="range" id="mean" min="52" max="85" value="68" />
+        <div class="hint">平均睡到窗口的第几成，越大越靠后</div>
+      </div>
+
+      <div class="field" id="concField">
+        <label>集中程度 <b id="vConc">6.0</b></label>
+        <input type="range" id="conc" min="30" max="140" value="60" />
+        <div class="hint">越大越集中在重心附近，越小越敢赌</div>
+      </div>
+
+      <div class="field" id="modeField" style="display:none">
+        <label>峰值位置 <b id="vMode">72%</b></label>
+        <input type="range" id="mode" min="50" max="90" value="72" />
+      </div>
+
+      <div class="field" id="powerField" style="display:none">
+        <label>偏斜强度 <b id="vPower">p = 1.6</b></label>
+        <input type="range" id="power" min="5" max="40" value="16" />
+      </div>
+
+      <div class="field">
+        <label>开头保护带 <b id="vHead">8%</b></label>
+        <input type="range" id="head" min="0" max="25" value="8" />
+        <div class="hint" id="headHint">前 4.8 分钟不参与抽签，避免刚躺下就响</div>
+      </div>
+
+      <div class="field">
+        <label>结尾保护带 <b id="vTail">0%</b></label>
+        <input type="range" id="tail" min="0" max="25" value="0" />
+        <div class="hint">不想每次都贴着最晚时间响，就留一点</div>
+      </div>
+
+      <div class="field">
+        <label>落点取整 <b id="vRound">整分</b></label>
+        <div class="seg" id="roundSeg">
+          <button data-round="1" class="on">整分</button>
+          <button data-round="5">5 分</button>
+          <button data-round="0">不取整</button>
+        </div>
+      </div>
+    </aside>
+
+    <section class="stage">
+      <div class="card chart-card">
+        <div class="chart-head">
+          <div>
+            <h2>落点分布</h2>
+            <p>10 万次抽签的直方图 · 橙线为理论密度 · 灰色区域为保护带</p>
+          </div>
+          <button class="ghost-btn" id="resample">重抽 10 万次</button>
+        </div>
+        <canvas id="main" height="300"></canvas>
+      </div>
+
+      <div class="stats">
+        <div class="card stat"><div class="k">平均落点</div><div class="v mono" id="sMean">13:41</div><div class="s" id="sMeanPct">窗口的 68%</div></div>
+        <div class="card stat"><div class="k">早于中点响</div><div class="v mono" id="sEarly">16.7%</div><div class="s">越低越不会睡不够</div></div>
+        <div class="card stat"><div class="k">90% 分位</div><div class="v mono" id="sP90">13:57</div><div class="s">十次里有一次比这更晚</div></div>
+        <div class="card stat"><div class="k">落点范围</div><div class="v mono sm" id="sRange">13:05+</div><div class="s">严格不越界</div></div>
+      </div>
+
+      <div class="card compare">
+        <h2>三种做法的差别</h2>
+        <p class="sub">同样的 60 分钟窗口，同样的"随机"，体感完全不同</p>
+        <div class="cmp-grid">
+          <div class="cmp-item" id="cmpUniform">
+            <div class="cmp-title">均匀随机 <span>朴素做法</span></div>
+            <canvas id="cvUniform" height="86"></canvas>
+            <div class="cmp-note">期望正好落在中点，60 分钟窗口平均只能睡 30 分钟。</div>
+          </div>
+          <div class="cmp-item" id="cmpNormal">
+            <div class="cmp-title">截断正态 <span>常见误区</span></div>
+            <canvas id="cvNormal" height="86"></canvas>
+            <div class="cmp-note">过度集中在中位数附近，像"每天几乎同一分钟"，失去随机意义。</div>
+          </div>
+          <div class="cmp-item on" id="cmpBeta">
+            <div class="cmp-title">偏后钟形 <span>本 App</span></div>
+            <canvas id="cvBeta" height="86"></canvas>
+            <div class="cmp-note">峰在后半段、两端收敛，既不早醒也不贴线。</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card week">
+        <h2>模拟一周</h2>
+        <div id="weekBody"></div>
+      </div>
+
+      <div class="card notes">
+        <h2>为什么这样设计</h2>
+        <ol>
+          <li><b>有界是硬约束。</b>正态分布支撑集是整条实轴，截断后端点会堆积质量；Beta 分布本身就定义在 [0,1]，天然不越界。</li>
+          <li><b>重心和集中度要能分开调。</b>Beta 的均值只由 a/(a+b) 决定，方差由 a+b 决定，用户调"平均睡多久"不会顺带改"有多随机"。</li>
+          <li><b>保护带按比例而不是按绝对值。</b>窗口从 60 分钟改成 90 分钟，开头留白仍是 8%，不会突然变成 20 分钟。</li>
+          <li><b>抽完还要去重。</b>纯独立采样会出现连续两天几乎同一分钟，所以和最近几次比对，太近就重抽，最多 12 次。</li>
+        </ol>
+      </div>
+    </section>
+  </div>
+
+  <footer>算法与 common/core/strategies.js、sampler.js 同源 · 仅用于说明，不参与 App 运行</footer>
+</div>
+
+<script>
+/* ============================================================
+   与 App 内实现同源的算法内核
+   ============================================================ */
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const STRATS = {
+  beta: {
+    name: '偏后钟形',
+    params: (p) => {
+      const m = clamp(p.mean, 0.52, 0.88);
+      const k = clamp(p.conc, 3, 14);
+      let a = m * k;
+      let b = (1 - m) * k;
+      if (b < 1.05) { b = 1.05; a = Math.max(1.05, k - b); }
+      if (a < 1.05) { a = 1.05; b = Math.max(1.05, k - a); }
+      return { a, b };
+    },
+    density: (x, p) => {
+      if (x <= 0 || x >= 1) return 0;
+      const { a, b } = STRATS.beta.params(p);
+      return Math.pow(x, a - 1) * Math.pow(1 - x, b - 1);
+    }
+  },
+  tri: {
+    name: '三点偏后',
+    density: (x, p) => {
+      if (x <= 0 || x >= 1) return 0;
+      const m = clamp(p.mode, 0.5, 0.95);
+      return x <= m ? x / m : (1 - x) / (1 - m);
+    }
+  },
+  power: {
+    name: '递增偏后',
+    density: (x, p) => {
+      if (x < 0 || x > 1) return 0;
+      return Math.pow(x, clamp(p.power, 0.2, 6));
+    }
+  },
+  uniform: {
+    name: '均匀',
+    density: (x) => (x < 0 || x > 1 ? 0 : 1)
+  }
+};
+
+/** 逆变换采样器：网格积分 → CDF → 二分反解（与 App 内完全一致） */
+function buildSampler(fn, grid = 512) {
+  const w = new Float64Array(grid + 1);
+  const cdf = new Float64Array(grid + 1);
+  let sum = 0;
+  for (let i = 0; i <= grid; i++) {
+    const v = fn(i / grid);
+    w[i] = Number.isFinite(v) && v > 0 ? v : 0;
+    sum += w[i];
+  }
+  if (sum <= 0) for (let i = 0; i <= grid; i++) w[i] = 1;
+  for (let i = 1; i <= grid; i++) cdf[i] = cdf[i - 1] + ((w[i - 1] + w[i]) * 0.5) / grid;
+  const total = cdf[grid];
+  return function (rand) {
+    const target = clamp(rand(), 0, 0.999999999) * total;
+    let lo = 0, hi = grid;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (cdf[mid] < target) lo = mid + 1; else hi = mid;
+    }
+    const i = Math.max(1, lo);
+    const cell = cdf[i] - cdf[i - 1];
+    const t = cell > 0 ? clamp((target - cdf[i - 1]) / cell, 0, 1) : 0;
+    return (i - 1 + t) / grid;
+  };
+}
+
+/** 截断正态：Box-Muller + 拒绝采样，用于对照 */
+function truncatedNormal(rand, mu = 0.5, sigma = 0.115) {
+  for (let i = 0; i < 40; i++) {
+    const u = 1 - rand();
+    const v = rand();
+    const z = Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+    const x = mu + z * sigma;
+    if (x >= 0 && x <= 1) return x;
+  }
+  return mu;
+}
+
+/* ============================================================
+   状态
+   ============================================================ */
+const state = {
+  windowMin: 60,
+  startMin: 13 * 60,
+  strategy: 'beta',
+  mean: 0.68,
+  conc: 6,
+  mode: 0.72,
+  power: 1.6,
+  head: 0.08,
+  tail: 0,
+  round: 1,
+  sample: []
+};
+
+const N = 100000;
+const $ = (id) => document.getElementById(id);
+
+function hm(mins) {
+  const m = ((Math.round(mins) % 1440) + 1440) % 1440;
+  return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+}
+
+function paramsFor(id) {
+  return {
+    mean: state.mean,
+    conc: state.conc,
+    mode: state.mode,
+    power: state.power
+  };
+}
+
+function densityFor(id, p) {
+  return (x) => STRATS[id].density(x, p);
+}
+
+/** 有效区间：去掉头尾保护带 */
+function effectiveRange() {
+  let lo = state.head;
+  let hi = 1 - state.tail;
+  if (hi - lo < 0.03) { lo = 0; hi = 1; }
+  return [lo, hi];
+}
+
+function sampleOnce(rand, sampler) {
+  const [lo, hi] = effectiveRange();
+  let r = lo + sampler(rand) * (hi - lo);
+  if (state.round > 0) {
+    const stepMs = state.round * 60000;
+    const abs = state.startMin * 60000 + r * state.windowMin * 60000;
+    r = (Math.round(abs / stepMs) * stepMs - state.startMin * 60000) / (state.windowMin * 60000);
+  }
+  return clamp(r, lo, hi);
+}
+
+/** 建表只做一次，10 万次采样共用 */
+function makeSampler() {
+  return buildSampler(densityFor(state.strategy, paramsFor(state.strategy)));
+}
+
+function regenerate() {
+  const rand = mulberry32((Date.now() % 100000) | 0);
+  const sampler = makeSampler();
+  const out = new Array(N);
+  for (let i = 0; i < N; i++) out[i] = sampleOnce(rand, sampler);
+  state.sample = out;
+  render();
+}
+
+/* ============================================================
+   主图
+   ============================================================ */
+function setupCanvas(canvas, cssHeight, padSide = 36) {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const w = Math.max(200, canvas.parentElement.clientWidth - padSide);
+  canvas.style.width = w + 'px';
+  canvas.style.height = cssHeight + 'px';
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(cssHeight * dpr);
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { ctx, W: w, H: cssHeight };
+}
+
+function drawMain() {
+  const canvas = $('main');
+  const { ctx, W, H } = setupCanvas(canvas, 300);
+  const padL = 8, padR = 8, padB = 34, padT = 10;
+  const plotW = W - padL - padR;
+  const plotH = H - padB - padT;
+
+  ctx.clearRect(0, 0, W, H);
+
+  const [lo, hi] = effectiveRange();
+
+  // 保护带
+  ctx.fillStyle = '#f4f1eb';
+  if (lo > 0) ctx.fillRect(padL, padT, plotW * lo, plotH);
+  if (hi < 1) ctx.fillRect(padL + plotW * hi, padT, plotW * (1 - hi), plotH);
+
+  // 基线
+  ctx.strokeStyle = '#e9e5de';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(padL, padT + plotH + 0.5);
+  ctx.lineTo(padL + plotW, padT + plotH + 0.5);
+  ctx.stroke();
+
+  // 直方图
+  const bins = new Array(72).fill(0);
+  const s = state.sample;
+  for (let i = 0; i < s.length; i++) bins[Math.min(71, Math.floor(s[i] * 72))]++;
+  let maxBin = 1;
+  for (let i = 0; i < bins.length; i++) if (bins[i] > maxBin) maxBin = bins[i];
+  const bw = plotW / bins.length;
+  ctx.fillStyle = 'rgba(240,86,43,0.16)';
+  for (let i = 0; i < bins.length; i++) {
+    const h = (bins[i] / maxBin) * (plotH - 6);
+    if (h > 0.5) ctx.fillRect(padL + i * bw, padT + plotH - h, Math.max(1, bw - 1), h);
+  }
+
+  // 理论密度曲线
+  const p = paramsFor(state.strategy);
+  const dens = densityFor(state.strategy, p);
+  const pts = [];
+  let maxD = 0;
+  for (let i = 0; i <= 160; i++) {
+    const x = i / 160;
+    const y = dens(x);
+    pts.push([x, y]);
+    if (y > maxD) maxD = y;
+  }
+  if (maxD <= 0) maxD = 1;
+  ctx.beginPath();
+  pts.forEach(([x, y], i) => {
+    const px = padL + x * plotW;
+    const py = padT + plotH - (y / maxD) * (plotH - 6);
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  });
+  ctx.strokeStyle = '#f0562b';
+  ctx.lineWidth = 2;
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+
+  // 均值竖线
+  let mean = 0;
+  for (let i = 0; i < s.length; i++) mean += s[i];
+  mean /= s.length || 1;
+  const mx = padL + mean * plotW;
+  ctx.setLineDash([4, 4]);
+  ctx.strokeStyle = 'rgba(22,24,26,0.32)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(mx, padT);
+  ctx.lineTo(mx, padT + plotH);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  ctx.fillStyle = '#16181a';
+  ctx.font = '600 11px -apple-system, "PingFang SC", sans-serif';
+  ctx.textAlign = 'center';
+  const label = hm(state.startMin + mean * state.windowMin);
+  ctx.fillText(label, clamp(mx, 26, W - 26), padT + 12);
+
+  // X 轴刻度
+  ctx.fillStyle = '#a8abae';
+  ctx.font = '11px -apple-system, "PingFang SC", sans-serif';
+  const ticks = [0, 0.25, 0.5, 0.75, 1];
+  ticks.forEach((t, i) => {
+    const x = padL + t * plotW;
+    ctx.textAlign = i === 0 ? 'left' : i === ticks.length - 1 ? 'right' : 'center';
+    ctx.fillText(hm(state.startMin + t * state.windowMin), x, H - 12);
+    ctx.strokeStyle = '#e9e5de';
+    ctx.beginPath();
+    ctx.moveTo(x, padT + plotH);
+    ctx.lineTo(x, padT + plotH + 4);
+    ctx.stroke();
+  });
+}
+
+/* ============================================================
+   对照小图
+   ============================================================ */
+function drawMini(id, kind) {
+  const canvas = $(id);
+  const { ctx, W, H } = setupCanvas(canvas, 86, 24);
+  const pad = 4;
+  const plotH = H - pad * 2;
+  ctx.clearRect(0, 0, W, H);
+
+  const dens =
+    kind === 'uniform'
+      ? () => 1
+      : kind === 'normal'
+      ? (x) => Math.exp(-Math.pow(x - 0.5, 2) / (2 * 0.115 * 0.115))
+      : (x) => STRATS.beta.density(x, paramsFor('beta'));
+
+  let maxD = 0;
+  const pts = [];
+  for (let i = 0; i <= 120; i++) {
+    const x = i / 120;
+    const y = dens(x);
+    pts.push([x, y]);
+    if (y > maxD) maxD = y;
+  }
+  maxD = maxD || 1;
+
+  ctx.beginPath();
+  ctx.moveTo(pad, pad + plotH);
+  pts.forEach(([x, y]) => ctx.lineTo(pad + x * (W - pad * 2), pad + plotH - (y / maxD) * plotH));
+  ctx.lineTo(W - pad, pad + plotH);
+  ctx.closePath();
+  ctx.fillStyle = kind === 'beta' ? 'rgba(240,86,43,0.14)' : 'rgba(22,24,26,0.06)';
+  ctx.fill();
+
+  ctx.beginPath();
+  pts.forEach(([x, y], i) => {
+    const px = pad + x * (W - pad * 2);
+    const py = pad + plotH - (y / maxD) * plotH;
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  });
+  ctx.strokeStyle = kind === 'beta' ? '#f0562b' : '#9a9d9f';
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+}
+
+/* ============================================================
+   统计与文本
+   ============================================================ */
+function percentile(sorted, q) {
+  if (!sorted.length) return 0;
+  const idx = clamp(Math.floor(q * (sorted.length - 1)), 0, sorted.length - 1);
+  return sorted[idx];
+}
+
+function renderStats() {
+  const s = state.sample;
+  let mean = 0, early = 0;
+  for (let i = 0; i < s.length; i++) {
+    mean += s[i];
+    if (s[i] < 0.5) early++;
+  }
+  mean /= s.length || 1;
+  const sorted = Array.from(s).sort((a, b) => a - b);
+  const p90 = percentile(sorted, 0.9);
+  const min = sorted[0] || 0;
+  const max = sorted[sorted.length - 1] || 0;
+
+  $('sMean').textContent = hm(state.startMin + mean * state.windowMin);
+  $('sMeanPct').textContent = '窗口的 ' + Math.round(mean * 100) + '%';
+  $('sEarly').textContent = ((early / (s.length || 1)) * 100).toFixed(1) + '%';
+  $('sP90').textContent = hm(state.startMin + p90 * state.windowMin);
+  $('sRange').textContent = hm(state.startMin + min * state.windowMin) + ' – ' + hm(state.startMin + max * state.windowMin);
+}
+
+const WEEK = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+
+function renderWeek() {
+  const rand = mulberry32(((Date.now() / 7) | 0) + 17);
+  const sampler = makeSampler();
+  const rows = [];
+  let prev = null;
+  for (let i = 0; i < 7; i++) {
+    const r = sampleOnce(rand, sampler);
+    const minutes = r * state.windowMin;
+    const delta = prev === null ? '' : (minutes - prev >= 0 ? '+' : '') + Math.round(minutes - prev) + '′';
+    rows.push({ day: WEEK[i], r, delta });
+    prev = minutes;
+  }
+  const html = rows
+    .map((row) => {
+      const left = (row.r * 100).toFixed(2);
+      return `<div class="week-row">
+        <div class="day">${row.day}</div>
+        <div class="track">
+          <div class="band" style="left:${(state.head * 100).toFixed(1)}%;width:${((1 - state.head - state.tail) * 100).toFixed(1)}%"></div>
+          <div class="dot" style="left:calc(${left}% - 7px)"></div>
+        </div>
+        <div class="t mono">${hm(state.startMin + row.r * state.windowMin)}</div>
+        <div class="delta mono">${row.delta}</div>
+      </div>`;
+    })
+    .join('');
+  $('weekBody').innerHTML = html;
+}
+
+/* ============================================================
+   渲染入口
+   ============================================================ */
+function render() {
+  drawMain();
+  renderStats();
+  renderWeek();
+  drawMini('cvUniform', 'uniform');
+  drawMini('cvNormal', 'normal');
+  drawMini('cvBeta', 'beta');
+
+  $('vMean').textContent = Math.round(state.mean * 100) + '%';
+  $('vConc').textContent = state.conc.toFixed(1);
+  $('vMode').textContent = Math.round(state.mode * 100) + '%';
+  $('vPower').textContent = 'p = ' + state.power.toFixed(1);
+  $('vHead').textContent = Math.round(state.head * 100) + '%';
+  $('vTail').textContent = Math.round(state.tail * 100) + '%';
+  $('windowHint').textContent = hm(state.startMin) + ' — ' + hm(state.startMin + state.windowMin);
+  $('headHint').textContent =
+    '前 ' + (state.head * state.windowMin).toFixed(1) + ' 分钟不参与抽签，避免刚躺下就响';
+
+  $('meanField').style.display = state.strategy === 'beta' ? '' : 'none';
+  $('concField').style.display = state.strategy === 'beta' ? '' : 'none';
+  $('modeField').style.display = state.strategy === 'tri' ? '' : 'none';
+  $('powerField').style.display = state.strategy === 'power' ? '' : 'none';
+
+  $('cmpBeta').classList.toggle('on', state.strategy === 'beta');
+
+  const hintMap = {
+    beta: 'Beta 分布：a = 重心 × 集中度，b = (1 − 重心) × 集中度',
+    tri: '三角分布：从起点线性升到峰值，再线性降回终点',
+    power: '密度 ∝ x^p：概率随时间单调上升，容易贴着最晚时间',
+    uniform: '区间内等概率，期望正好落在中点'
+  };
+  $('stratHint').textContent = hintMap[state.strategy];
+}
+
+/* ============================================================
+   绑定
+   ============================================================ */
+$('windowSeg').addEventListener('click', (e) => {
+  const btn = e.target.closest('button');
+  if (!btn) return;
+  [...$('windowSeg').children].forEach((b) => b.classList.remove('on'));
+  btn.classList.add('on');
+  state.windowMin = Number(btn.dataset.min);
+  regenerate();
+});
+
+$('stratSeg').addEventListener('click', (e) => {
+  const btn = e.target.closest('button');
+  if (!btn) return;
+  [...$('stratSeg').children].forEach((b) => b.classList.remove('on'));
+  btn.classList.add('on');
+  state.strategy = btn.dataset.id;
+  regenerate();
+});
+
+$('roundSeg').addEventListener('click', (e) => {
+  const btn = e.target.closest('button');
+  if (!btn) return;
+  [...$('roundSeg').children].forEach((b) => b.classList.remove('on'));
+  btn.classList.add('on');
+  state.round = Number(btn.dataset.round);
+  $('vRound').textContent = state.round === 1 ? '整分' : state.round === 5 ? '5 分' : '不取整';
+  regenerate();
+});
+
+$('mean').addEventListener('input', (e) => {
+  state.mean = Number(e.target.value) / 100;
+  regenerate();
+});
+
+$('conc').addEventListener('input', (e) => {
+  state.conc = Number(e.target.value) / 10;
+  regenerate();
+});
+
+$('mode').addEventListener('input', (e) => {
+  state.mode = Number(e.target.value) / 100;
+  regenerate();
+});
+
+$('power').addEventListener('input', (e) => {
+  state.power = Number(e.target.value) / 10;
+  regenerate();
+});
+
+$('head').addEventListener('input', (e) => {
+  state.head = Number(e.target.value) / 100;
+  if (1 - state.head - state.tail < 0.2) {
+    state.tail = Math.max(0, 0.8 - state.head);
+    $('tail').value = Math.round(state.tail * 100);
+  }
+  regenerate();
+});
+
+$('tail').addEventListener('input', (e) => {
+  state.tail = Number(e.target.value) / 100;
+  if (1 - state.head - state.tail < 0.2) {
+    state.head = Math.max(0, 0.8 - state.tail);
+    $('head').value = Math.round(state.head * 100);
+  }
+  regenerate();
+});
+
+$('resample').addEventListener('click', regenerate);
+
+let resizeTimer = null;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(render, 120);
+});
+
+regenerate();
+</script>
+</body>
+</html>

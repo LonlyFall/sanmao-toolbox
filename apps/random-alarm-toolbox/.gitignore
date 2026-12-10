@@ -1,0 +1,18 @@
+unpackage/
+node_modules/
+.tmp/
+.DS_Store
+*.log
+
+# 打包工作区：只保留脚手架，产物全部忽略
+packaging/h5/dist/
+packaging/h5/src/App.vue
+packaging/h5/src/main.js
+packaging/h5/src/pages.json
+packaging/h5/src/manifest.json
+packaging/h5/src/pages/
+packaging/h5/src/components/
+packaging/h5/src/common/
+packaging/android/.gradle/
+packaging/android/app/build/
+packaging/android/local.properties

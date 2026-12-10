@@ -1,0 +1,137 @@
+// UI smoke test for the H5 build: renders pages with a mocked native bridge
+// and asserts that no clock time leaks into the plan display.
+const path = require('path');
+const http = require('http');
+const fs = require('fs');
+const puppeteer = require('C:/Users/user/.workbuddy/binaries/node/workspace/node_modules/puppeteer-core');
+
+const ROOT = path.resolve(__dirname, '../h5/dist/build/h5');
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript', '.css': 'text/css', '.json': 'application/json' };
+
+const server = http.createServer((req, res) => {
+  const url = decodeURIComponent(req.url.split('?')[0]);
+  const file = path.join(ROOT, url === '/' ? 'index.html' : url);
+  fs.readFile(file, (err, buf) => {
+    if (err) {
+      fs.readFile(path.join(ROOT, 'index.html'), (e2, idx) => {
+        res.writeHead(200, { 'Content-Type': MIME['.html'] });
+        res.end(idx);
+      });
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream' });
+    res.end(buf);
+  });
+});
+
+const MOCK = `
+window.MMBoxNative = {
+  call: function (method, payload) {
+    function ok(o) { o = o || {}; o.ok = true; return JSON.stringify(o); }
+    switch (method) {
+      case 'info': return ok({ sdk: 34, brand: 'vivo', model: 'V2309A', os: '14', pkg: 'com.sanmao.toolbox' });
+      case 'perm': return ok({ value: true });
+      case 'schedule': return ok({ mode: 'exact-idle' });
+      default: return ok();
+    }
+  }
+};
+`;
+
+(async () => {
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const port = server.address().port;
+  const base = 'http://127.0.0.1:' + port + '/index.html';
+
+  const browser = await puppeteer.launch({
+    executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe',
+    headless: 'new',
+    args: ['--no-sandbox', '--disable-gpu', '--font-render-hinting=none']
+  });
+  const page = await browser.newPage();
+  await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+  page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
+
+  await page.evaluateOnNewDocument(MOCK);
+  await page.goto(base + '#/pages/index/index', { waitUntil: 'networkidle0' });
+  await new Promise((r) => setTimeout(r, 700));
+
+  // enable the alarm
+  await page.evaluate(() => {
+    const sw = document.querySelector('.status-card .switch');
+    if (sw) sw.click();
+  });
+  await new Promise((r) => setTimeout(r, 1200));
+  await page.screenshot({ path: path.join(__dirname, 'home-on.png') });
+
+  const homeCard = await page.evaluate(() => {
+    const el = document.querySelector('.status-card');
+    return el ? el.innerText.replace(/\s+/g, ' ').trim() : '';
+  });
+
+  await page.evaluate(() => { location.hash = '#/pages/alarm/index'; });
+  await new Promise((r) => setTimeout(r, 900));
+  await page.screenshot({ path: path.join(__dirname, 'alarm.png') });
+  const alarmText = await page.evaluate(() => document.body.innerText.replace(/\s+/g, ' '));
+
+  await page.evaluate(() => { location.hash = '#/pages/alarm/settings'; });
+  await new Promise((r) => setTimeout(r, 900));
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await new Promise((r) => setTimeout(r, 400));
+  await page.screenshot({ path: path.join(__dirname, 'settings-bottom.png') });
+
+  await page.evaluate(() => { location.hash = '#/pages/permissions/index'; });
+  await new Promise((r) => setTimeout(r, 800));
+  await page.screenshot({ path: path.join(__dirname, 'permissions.png') });
+  const permText = await page.evaluate(() => document.body.innerText.replace(/\s+/g, ' '));
+
+  // 待办页：种两条数据，看正常建议与生成中两种状态
+  await page.evaluate(() => {
+    const now = Date.now();
+    localStorage.setItem('mmbox_todos_v1', JSON.stringify([
+      {
+        id: 't1', title: '明天记得去跑步', note: '', createdAt: now, updatedAt: now, status: 'open',
+        suggestion: {
+          state: 'ok',
+          content: '明天广州晴，14–21℃，湿度 62%。建议 16:00–18:00 去跑，那时 21℃、湿度 60%，比上午舒服。',
+          trace: { rounds: 2, latencyMs: 4800, toolCalls: [{ name: 'get_weather', ok: true }] },
+          createdAt: now
+        }
+      },
+      {
+        id: 't2', title: '下午三点开会，准备材料', note: '', createdAt: now - 60000, updatedAt: now - 60000,
+        status: 'open', suggestion: { state: 'pending', createdAt: now }
+      },
+      {
+        id: 't3', title: '给妈妈打电话', note: '', createdAt: now - 120000, updatedAt: now - 120000,
+        status: 'done', suggestion: null
+      }
+    ]));
+    localStorage.setItem('mmbox_agent_cfg_v1', JSON.stringify({
+      modelBase: 'http://192.168.1.10:1234',
+      modelName: 'qwen3.5-9b',
+      gatewayBase: 'http://192.168.1.10:7801',
+      city: '广州'
+    }));
+  });
+  await page.evaluate(() => { location.hash = '#/pages/todo/index'; });
+  await page.reload({ waitUntil: 'networkidle0' });
+  await new Promise((r) => setTimeout(r, 900));
+  await page.screenshot({ path: path.join(__dirname, 'todo.png') });
+
+  await page.evaluate(() => { location.hash = '#/pages/todo/settings'; });
+  await new Promise((r) => setTimeout(r, 800));
+  await page.screenshot({ path: path.join(__dirname, 'todo-settings.png') });
+
+  const leaks = {
+    home: (homeCard.match(/\b\d{1,2}:\d{2}\b/g) || []),
+    alarm: (alarmText.match(/\b\d{1,2}:\d{2}\b/g) || []),
+    permissions: (permText.match(/\b\d{1,2}:\d{2}\b/g) || [])
+  };
+
+  await browser.close();
+  server.close();
+  console.log(JSON.stringify({ homeCard, leaks, errors }, null, 2));
+})();

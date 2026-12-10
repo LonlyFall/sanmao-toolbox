@@ -1,0 +1,67 @@
+{
+  "pages": [
+    {
+      "path": "pages/index/index",
+      "style": {
+        "navigationStyle": "custom",
+        "backgroundColor": "#F5F4F1"
+      }
+    },
+    {
+      "path": "pages/alarm/index",
+      "style": {
+        "navigationStyle": "custom",
+        "backgroundColor": "#F5F4F1"
+      }
+    },
+    {
+      "path": "pages/alarm/settings",
+      "style": {
+        "navigationStyle": "custom",
+        "backgroundColor": "#F5F4F1"
+      }
+    },
+    {
+      "path": "pages/alarm/ring",
+      "style": {
+        "navigationStyle": "custom",
+        "backgroundColor": "#101215",
+        "app-plus": {
+          "animationType": "fade-in",
+          "background": "#101215",
+          "titleNView": false
+        }
+      }
+    },
+    {
+      "path": "pages/permissions/index",
+      "style": {
+        "navigationStyle": "custom",
+        "backgroundColor": "#F5F4F1"
+      }
+    },
+    {
+      "path": "pages/todo/index",
+      "style": {
+        "navigationStyle": "custom",
+        "backgroundColor": "#F5F4F1"
+      }
+    },
+    {
+      "path": "pages/todo/settings",
+      "style": {
+        "navigationStyle": "custom",
+        "backgroundColor": "#F5F4F1"
+      }
+    }
+  ],
+  "globalStyle": {
+    "navigationStyle": "custom",
+    "navigationBarTextStyle": "black",
+    "navigationBarTitleText": "三猫工具箱",
+    "navigationBarBackgroundColor": "#F5F4F1",
+    "backgroundColor": "#F5F4F1",
+    "backgroundColorTop": "#F5F4F1",
+    "backgroundColorBottom": "#F5F4F1"
+  }
+}

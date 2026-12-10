@@ -1,0 +1,592 @@
+/**
+ * 工具网关（contract v1.0.0 §5.3）
+ * ------------------------------------------------------------------
+ * 模型不执行工具，客户端把 tool_calls 的参数打到这里，由网关做校验、
+ * 请求高德/和风、规范化成契约规定的结构，再回填给模型。
+ *
+ * 运行：
+ *   AMAP_KEY=xxx node tools/tool-gateway.mjs --port 7801
+ *   node tools/tool-gateway.mjs --fixture          # 无 Key 时用固定数据开发
+ *   node tools/tool-gateway.mjs --selftest         # 自检：起服务、打三次、打印、退出
+ *
+ * 环境变量：
+ *   AMAP_KEY       高德 Web 服务 Key（必填，否则自动降级 fixture）
+ *   QWEATHER_KEY   和风天气 Key（可选，用于逐小时与降水概率）
+ *   PORT           默认 7801
+ *   FIXTURE=1      强制 fixture
+ */
+
+import http from 'node:http';
+import { fixtureFor } from './fixtures.mjs';
+
+const args = process.argv.slice(2);
+const hasFlag = (f) => args.includes(f);
+const argOf = (name, fallback) => {
+  const i = args.indexOf(name);
+  return i >= 0 && args[i + 1] ? args[i + 1] : fallback;
+};
+
+const PORT = Number(argOf('--port', process.env.PORT || 7801));
+// 默认监听所有网卡，手机才连得上；只想本机调试时 --host 127.0.0.1
+const HOST = argOf('--host', process.env.HOST_BIND || '0.0.0.0');
+const AMAP_KEY = process.env.AMAP_KEY || '';
+const QWEATHER_KEY = process.env.QWEATHER_KEY || '';
+// 新账号的 Key 绑定了专属 API Host（形如 xxxx.re.qweatherapi.com），
+// 用 devapi.qweather.com 会返回 403 Invalid Host
+const QWEATHER_HOST = (process.env.QWEATHER_HOST || '').trim();
+const FORCE_FIXTURE = hasFlag('--fixture') || process.env.FIXTURE === '1';
+const PROVIDER = process.env.WEATHER_PROVIDER || 'auto';
+const OPEN_METEO_ON = process.env.OPEN_METEO !== '0';
+// 没有任何 Key 时自动用 Open-Meteo；它不需要注册，且带逐小时与降水概率
+const USE_FIXTURE = FORCE_FIXTURE || (!AMAP_KEY && !OPEN_METEO_ON);
+
+const CACHE_TTL = 10 * 60 * 1000;
+const UPSTREAM_TIMEOUT = 5000;
+const CITY_RE = /^[\u4e00-\u9fa5]{2,10}$/;
+
+/** 和风需要城市 ID，这里只放常用几个；没有映射就走纯高德 */
+const QWEATHER_CITY_ID = {
+  北京: '101010100',
+  上海: '101020100',
+  广州: '101280101',
+  深圳: '101280601',
+  杭州: '101210101',
+  成都: '101270101',
+  武汉: '101200101',
+  西安: '101110101',
+  南京: '101190101',
+  重庆: '101040100'
+};
+
+const cache = new Map();
+
+// ---------- 时间 ----------
+
+function todayShanghai() {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Shanghai',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).format(new Date());
+}
+
+function addDays(iso, n) {
+  const d = new Date(iso + 'T12:00:00Z');
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+// ---------- 输出工具 ----------
+
+function ok(payload) {
+  return { ok: true, ...payload };
+}
+
+function fail(code, message) {
+  return { ok: false, error: { code, message } };
+}
+
+// ---------- 校验 ----------
+
+function validate(input) {
+  if (!input || typeof input !== 'object') {
+    return fail('BAD_REQUEST', '请求体必须是对象');
+  }
+  const rawCity = String(input.city || '').trim();
+  const city = rawCity.replace(/市$/, '');
+  if (!city) return fail('BAD_REQUEST', '缺少 city');
+  if (!CITY_RE.test(city)) {
+    return fail('BAD_REQUEST', 'city 必须是 2–10 个中文字符');
+  }
+
+  const date = String(input.date || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    return fail('BAD_REQUEST', 'date 必须是 YYYY-MM-DD');
+  }
+  const today = todayShanghai();
+  const latest = addDays(today, 2);
+  if (date < today || date > latest) {
+    return fail('DATE_OUT_OF_RANGE', `只能查 ${today} 到 ${latest}`);
+  }
+
+  const need = input.need === undefined ? 'daily' : String(input.need);
+  if (!['daily', 'hourly'].includes(need)) {
+    return fail('BAD_REQUEST', 'need 只能是 daily 或 hourly');
+  }
+
+  return { ok: true, city, date, need, today };
+}
+
+// ---------- 上游 ----------
+
+async function fetchJSON(url) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT);
+  try {
+    const resp = await fetch(url, { signal: controller.signal });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    return await resp.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function num(v) {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+async function fromAmap(city, date, need) {
+  const baseUrl =
+    'https://restapi.amap.com/v3/weather/weatherInfo?key=' +
+    encodeURIComponent(AMAP_KEY) +
+    '&city=' +
+    encodeURIComponent(city) +
+    '&extensions=all';
+
+  const data = await fetchJSON(baseUrl);
+  if (String(data.status) !== '1') {
+    const info = String(data.info || '高德返回失败');
+    if (/INVALID_USER_KEY|SERVICE_NOT_AVAILABLE/.test(String(data.infocode))) {
+      return fail('UPSTREAM_ERROR', `高德服务不可用（${data.infocode}）`);
+    }
+    return fail('UPSTREAM_ERROR', info);
+  }
+
+  const forecast = Array.isArray(data.forecasts) ? data.forecasts[0] : null;
+  if (!forecast || !Array.isArray(forecast.casts)) {
+    return fail('CITY_NOT_FOUND', `未找到城市“${city}”`);
+  }
+  const cast = forecast.casts.find((c) => c.date === date);
+  if (!cast) {
+    return fail('DATE_OUT_OF_RANGE', `高德没有 ${date} 的预报`);
+  }
+
+  const payload = {
+    city,
+    date,
+    provider: 'amap',
+    coverage: ['daily'],
+    daily: {
+      condition_day: cast.dayweather || '',
+      condition_night: cast.nightweather || '',
+      temp_min_c: num(cast.nighttemp),
+      temp_max_c: num(cast.daytemp),
+      wind_dir: cast.daywind || '',
+      wind_scale: cast.daypower || ''
+    },
+    now: null,
+    hourly: null,
+    missing: ['precip_prob', 'hourly']
+  };
+
+  return ok(payload);
+}
+
+async function attachNow(payload, city) {
+  try {
+    const url =
+      'https://restapi.amap.com/v3/weather/weatherInfo?key=' +
+      encodeURIComponent(AMAP_KEY) +
+      '&city=' +
+      encodeURIComponent(city) +
+      '&extensions=base';
+    const data = await fetchJSON(url);
+    const live = Array.isArray(data.lives) ? data.lives[0] : null;
+    if (live) {
+      payload.now = {
+        temp_c: num(live.temperature),
+        humidity: num(live.humidity),
+        condition: live.weather || ''
+      };
+      payload.coverage.push('now');
+      payload.missing = payload.missing.filter((m) => m !== 'now');
+    }
+  } catch (e) {
+    /* 实况拿不到不影响主流程 */
+  }
+  return payload;
+}
+
+const qwGeoCache = new Map();
+
+/** 和风的城市 ID：先用内置表，查不到再走 GeoAPI */
+async function qweatherLocation(city) {
+  if (QWEATHER_CITY_ID[city]) return QWEATHER_CITY_ID[city];
+  if (qwGeoCache.has(city)) return qwGeoCache.get(city);
+  try {
+    const geoBase = QWEATHER_HOST ? 'https://' + QWEATHER_HOST + '/geo/v2/city/lookup' : 'https://geoapi.qweather.com/v2/city/lookup';
+    const url =
+      geoBase + '?location=' +
+      encodeURIComponent(city) +
+      '&number=1&key=' +
+      encodeURIComponent(QWEATHER_KEY);
+    const data = await fetchJSON(url);
+    const id = String(data.code) === '200' && data.location && data.location[0]
+      ? data.location[0].id
+      : null;
+    qwGeoCache.set(city, id);
+    return id;
+  } catch (e) {
+    return null;
+  }
+}
+
+/** 和风：3d 取当天概况，24h 取逐小时与降水概率 */
+async function fromQWeather(city, date, need, today) {
+  const id = await qweatherLocation(city);
+  if (!id) return fail('CITY_NOT_FOUND', '未找到城市“' + city + '”');
+
+  const host = QWEATHER_HOST || 'devapi.qweather.com';
+  const base = 'https://' + host + '/v7/weather/';
+  const q = '?location=' + id + '&key=' + encodeURIComponent(QWEATHER_KEY);
+
+  const dailyRes = await fetchJSON(base + '3d' + q);
+  if (String(dailyRes.code) !== '200') {
+    return fail('UPSTREAM_ERROR', '和风返回 ' + dailyRes.code);
+  }
+  const day = (dailyRes.daily || []).find((d) => d.fxDate === date);
+  if (!day) return fail('DATE_OUT_OF_RANGE', '和风没有 ' + date + ' 的预报');
+
+  const payload = {
+    city,
+    date,
+    provider: 'qweather',
+    coverage: ['daily'],
+    daily: {
+      condition_day: day.textDay || '',
+      condition_night: day.textNight || '',
+      temp_min_c: num(day.tempMin),
+      temp_max_c: num(day.tempMax),
+      wind_dir: day.windDirDay || '',
+      wind_scale: day.windScaleDay || ''
+    },
+    now: null,
+    hourly: null,
+    missing: ['hourly', 'precip_prob']
+  };
+
+  if (date === today) {
+    try {
+      const nowRes = await fetchJSON(base + 'now' + q);
+      if (String(nowRes.code) === '200' && nowRes.now) {
+        payload.now = {
+          temp_c: num(nowRes.now.temp),
+          humidity: num(nowRes.now.humidity),
+          condition: nowRes.now.text || ''
+        };
+        payload.coverage.push('now');
+        payload.missing = payload.missing.filter((m) => m !== 'now');
+      }
+    } catch (e) {
+      /* 实况失败不影响主流程 */
+    }
+  }
+
+  try {
+    const hoursRes = await fetchJSON(base + '24h' + q);
+    if (String(hoursRes.code) === '200' && Array.isArray(hoursRes.hourly)) {
+      const hours = hoursRes.hourly
+        .filter((h) => String(h.fxTime || '').slice(0, 10) === date)
+        .map((h) => ({
+          time: String(h.fxTime || '').slice(11, 16),
+          temp_c: num(h.temp),
+          humidity: num(h.humidity),
+          precip_prob: num(h.pop)
+        }))
+        .filter((h) => h.time);
+
+      if (hours.length) {
+        payload.hourly = hours;
+        payload.coverage.push('hourly');
+        payload.missing = payload.missing.filter((m) => m !== 'hourly');
+        if (hours.some((h) => h.precip_prob !== null)) {
+          payload.coverage.push('precip_prob');
+          payload.missing = payload.missing.filter((m) => m !== 'precip_prob');
+        }
+      }
+    }
+  } catch (e) {
+    /* 逐小时失败就只给当天概况 */
+  }
+
+  return ok(payload);
+}
+
+// ---------- Open-Meteo（无需 Key，带逐小时与降水概率） ----------
+
+const WMO_TEXT = {
+  0: '晴', 1: '晴间多云', 2: '多云', 3: '阴',
+  45: '雾', 48: '雾凇',
+  51: '毛毛雨', 53: '小雨', 55: '中雨',
+  56: '冻雨', 57: '冻雨',
+  61: '小雨', 63: '中雨', 65: '大雨',
+  66: '冻雨', 67: '冻雨',
+  71: '小雪', 73: '中雪', 75: '大雪', 77: '米雪',
+  80: '阵雨', 81: '强阵雨', 82: '暴雨',
+  85: '阵雪', 86: '强阵雪',
+  95: '雷阵雨', 96: '雷阵雨伴冰雹', 99: '雷阵雨伴冰雹'
+};
+
+const geoCache = new Map();
+
+/** 米每秒 → 蒲福风级 */
+function beaufort(ms) {
+  const v = Number(ms);
+  if (!Number.isFinite(v)) return '';
+  const table = [0.3, 1.6, 3.4, 5.5, 8.0, 10.8, 13.9, 17.2, 20.8, 24.5];
+  let level = 0;
+  for (let i = 0; i < table.length; i += 1) {
+    if (v >= table[i]) level = i + 1;
+  }
+  return String(level);
+}
+
+async function geocode(city) {
+  if (geoCache.has(city)) return geoCache.get(city);
+  const url =
+    'https://geocoding-api.open-meteo.com/v1/search?name=' +
+    encodeURIComponent(city) +
+    '&count=1&language=zh&format=json';
+  const data = await fetchJSON(url);
+  const hit = Array.isArray(data.results) ? data.results[0] : null;
+  const loc = hit ? { lat: hit.latitude, lon: hit.longitude, name: hit.name } : null;
+  geoCache.set(city, loc);
+  return loc;
+}
+
+async function fromOpenMeteo(city, date, need, today) {
+  const loc = await geocode(city);
+  if (!loc) return fail('CITY_NOT_FOUND', '未找到城市“' + city + '”');
+
+  const url =
+    'https://api.open-meteo.com/v1/forecast?latitude=' + loc.lat +
+    '&longitude=' + loc.lon +
+    '&timezone=Asia%2FShanghai&forecast_days=3' +
+    '&current=temperature_2m,relative_humidity_2m,weather_code' +
+    '&daily=weather_code,temperature_2m_max,temperature_2m_min,wind_speed_10m_max,wind_direction_10m_dominant' +
+    '&hourly=temperature_2m,relative_humidity_2m,precipitation_probability,weather_code';
+
+  const data = await fetchJSON(url);
+  const daily = data.daily || {};
+  const idx = (daily.time || []).indexOf(date);
+  if (idx < 0) return fail('DATE_OUT_OF_RANGE', '只能查今天起三天');
+
+  const hours = [];
+  const times = (data.hourly && data.hourly.time) || [];
+  for (let i = 0; i < times.length; i += 1) {
+    if (String(times[i]).slice(0, 10) !== date) continue;
+    hours.push({
+      time: String(times[i]).slice(11, 16),
+      temp_c: num(data.hourly.temperature_2m[i]),
+      humidity: num(data.hourly.relative_humidity_2m[i]),
+      precip_prob: num(data.hourly.precipitation_probability[i])
+    });
+  }
+
+  const payload = {
+    city,
+    date,
+    provider: 'open-meteo',
+    coverage: ['daily'],
+    daily: {
+      condition_day: WMO_TEXT[daily.weather_code[idx]] || '',
+      condition_night: WMO_TEXT[daily.weather_code[idx]] || '',
+      temp_min_c: num(daily.temperature_2m_min[idx]),
+      temp_max_c: num(daily.temperature_2m_max[idx]),
+      wind_dir: '',
+      wind_scale: beaufort(daily.wind_speed_10m_max[idx])
+    },
+    now: null,
+    hourly: null,
+    missing: ['hourly', 'precip_prob']
+  };
+
+  if (date === today && data.current) {
+    payload.now = {
+      temp_c: num(data.current.temperature_2m),
+      humidity: num(data.current.relative_humidity_2m),
+      condition: WMO_TEXT[data.current.weather_code] || ''
+    };
+    payload.coverage.push('now');
+    payload.missing = payload.missing.filter((m) => m !== 'now');
+  }
+
+  if (hours.length) {
+    payload.hourly = hours;
+    payload.coverage.push('hourly');
+    payload.missing = payload.missing.filter((m) => m !== 'hourly');
+    if (hours.some((h) => h.precip_prob !== null)) {
+      payload.coverage.push('precip_prob');
+      payload.missing = payload.missing.filter((m) => m !== 'precip_prob');
+    }
+  }
+
+  return ok(payload);
+}
+
+async function build(city, date, need, today) {
+  if (USE_FIXTURE) {
+    const fx = fixtureFor(city, date, need === 'hourly' ? 'hourly' : 'daily');
+    return ok({ ...fx, provider: 'fixture' });
+  }
+
+  // 和风 > Open-Meteo > 高德；可用 WEATHER_PROVIDER 强制指定
+  if (PROVIDER === 'auto' || PROVIDER === 'qweather') {
+    if (QWEATHER_KEY) {
+      const r = await fromQWeather(city, date, need, today);
+      if (r.ok || PROVIDER === 'qweather') return r;
+    }
+  }
+  if (PROVIDER === 'auto' || PROVIDER === 'openmeteo') {
+    if (OPEN_METEO_ON) {
+      try {
+        return await fromOpenMeteo(city, date, need, today);
+      } catch (e) {
+        if (PROVIDER === 'openmeteo') {
+          const timeout = e.name === 'AbortError';
+          return fail(timeout ? 'UPSTREAM_TIMEOUT' : 'UPSTREAM_ERROR', 'Open-Meteo 请求失败');
+        }
+      }
+    }
+  }
+  if (PROVIDER === 'amap' && !AMAP_KEY) {
+    return fail('UPSTREAM_ERROR', '未配置 AMAP_KEY');
+  }
+
+  let result;
+  try {
+    result = await fromAmap(city, date, need);
+  } catch (e) {
+    const timeout = e.name === 'AbortError';
+    return fail(timeout ? 'UPSTREAM_TIMEOUT' : 'UPSTREAM_ERROR',
+      timeout ? '天气服务响应超时' : '天气服务请求失败');
+  }
+  if (!result.ok) return result;
+
+  const payload = result;
+  if (date === today) await attachNow(payload, city);
+  return payload;
+}
+
+// ---------- HTTP ----------
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let raw = '';
+    req.on('data', (c) => {
+      raw += c;
+      if (raw.length > 64 * 1024) reject(new Error('body too large'));
+    });
+    req.on('end', () => {
+      try {
+        resolve(raw ? JSON.parse(raw) : {});
+      } catch (e) {
+        reject(e);
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function send(res, status, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': Buffer.byteLength(body)
+  });
+  res.end(body);
+}
+
+async function handleWeather(req, res) {
+  let input;
+  try {
+    input = await readBody(req);
+  } catch (e) {
+    return send(res, 400, fail('BAD_REQUEST', 'JSON 解析失败'));
+  }
+
+  const checked = validate(input);
+  if (!checked.ok) return send(res, 200, checked);
+
+  const { city, date, need, today } = checked;
+  const key = `${city}|${date}|${need}`;
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < CACHE_TTL) {
+    return send(res, 200, { ...hit.value, cached: true });
+  }
+
+  const started = Date.now();
+  const payload = await build(city, date, need, today);
+  cache.set(key, { at: Date.now(), value: payload });
+
+  console.log(
+    `[tool] ${city} ${date} ${need} → ${payload.ok ? payload.provider : payload.error.code} ${Date.now() - started}ms`
+  );
+  return send(res, 200, payload);
+}
+
+const server = http.createServer((req, res) => {
+  const url = new URL(req.url, 'http://localhost');
+
+  if (req.method === 'GET' && url.pathname === '/health') {
+    return send(res, 200, {
+      ok: true,
+      fixture: USE_FIXTURE,
+      provider: PROVIDER,
+      amap: !!AMAP_KEY,
+      qweather: !!QWEATHER_KEY,
+      openMeteo: OPEN_METEO_ON,
+      today: todayShanghai()
+    });
+  }
+
+  if (req.method === 'POST' && url.pathname === '/tools/get_weather') {
+    return handleWeather(req, res).catch((e) => {
+      console.error('[tool] 未捕获异常', e);
+      send(res, 500, fail('UPSTREAM_ERROR', '网关内部错误'));
+    });
+  }
+
+  return send(res, 404, fail('BAD_REQUEST', 'not found'));
+});
+
+// ---------- 自检 ----------
+
+async function selftest() {
+  const base = `http://127.0.0.1:${PORT}`;
+  const today = todayShanghai();
+  const cases = [
+    { name: '今天 daily', body: { city: '广州', date: today, need: 'daily' } },
+    { name: '明天 hourly', body: { city: '广州', date: addDays(today, 1), need: 'hourly' } },
+    { name: '超范围', body: { city: '广州', date: addDays(today, 5), need: 'daily' } },
+    { name: '城市非法', body: { city: 'Guangzhou', date: today } },
+    { name: '参数缺失', body: { city: '广州' } }
+  ];
+
+  for (const c of cases) {
+    const resp = await fetch(base + '/tools/get_weather', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(c.body)
+    });
+    const json = await resp.json();
+    const tag = json.ok ? `ok(${json.provider})` : `err(${json.error.code})`;
+    console.log(`  ${c.name.padEnd(10)} → ${tag}`);
+  }
+}
+
+server.listen(PORT, HOST, async () => {
+  console.log(
+    `tool gateway: http://${HOST}:${PORT}  provider=${PROVIDER}  fixture=${USE_FIXTURE}  ` +
+    `qweather=${!!QWEATHER_KEY}${QWEATHER_HOST ? '@' + QWEATHER_HOST : ''} openMeteo=${OPEN_METEO_ON} amap=${!!AMAP_KEY}`
+  );
+  if (hasFlag('--selftest')) {
+    try {
+      await selftest();
+    } finally {
+      server.close(() => process.exit(0));
+    }
+  }
+});

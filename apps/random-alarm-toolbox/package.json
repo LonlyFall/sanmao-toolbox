@@ -1,0 +1,7 @@
+{
+  "name": "random-alarm-toolbox",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "三猫工具箱 · 随机闹钟（uni-app 工程，可直接用 HBuilderX 打开）"
+}

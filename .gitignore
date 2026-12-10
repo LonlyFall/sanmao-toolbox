@@ -1,0 +1,32 @@
+# 依赖
+node_modules/
+
+# 构建产物
+packaging/android/app/build/
+packaging/android/build/
+packaging/android/.gradle/
+packaging/h5/dist/
+packaging/h5/src/
+packaging/h5/unpackage/
+dist/
+
+# 本地密钥（和风/高德的 Key 不进仓库）
+tools/env.local
+
+# 截图产物
+packaging/verify/*.png
+
+# 个人笔记与记忆
+.workbuddy/
+
+# 编辑器
+.idea/
+.vscode/
+*.iml
+
+# 系统
+.DS_Store
+Thumbs.db
+
+# 日志
+*.log
