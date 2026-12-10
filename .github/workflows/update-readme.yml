@@ -1,0 +1,44 @@
+name: Auto Update README
+
+# 每次 push 到 main 后，根据仓库实际内容重新生成 README 并提交。
+# 不依赖 Copilot，不调用任何模型：内容全部来自 package.json / CHANGELOG / 目录结构。
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: readme-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  update-readme:
+    # 自己提交的 [skip readme] 不再触发，避免无限循环
+    if: ${{ !contains(github.event.head_commit.message, '[skip readme]') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Generate README
+        run: node tools/gen-readme.mjs
+
+      - name: Commit and push if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add README.md
+          if git diff --staged --quiet; then
+            echo "README 无变化，跳过提交"
+          else
+            git commit -m "docs: 自动更新 README [skip readme]"
+            git push
+          fi
