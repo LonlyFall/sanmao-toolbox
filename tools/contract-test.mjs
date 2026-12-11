@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { CASES, TODAY, WEEKDAY, CITY, TZ, fixtureFor, fixtureNumbers, errorPayload } from './fixtures.mjs';
+import { sanitizeTimes, timesIn } from '../apps/random-alarm-toolbox/common/agent/times.js';
 
 const args = process.argv.slice(2);
 const argOf = (name, fallback) => {
@@ -160,23 +161,6 @@ function hasTimeWindow(text) {
   return /\d{1,2}:\d{2}/.test(String(text || ''));
 }
 
-/**
- * 抽出回答里的钟点（HH:MM）。判定器原先只核对带单位的数值，
- * 导致"建议 06:00-08:00 出发"而 hourly 里只有 16:00/18:00 也判 pass。
- */
-function timesIn(text) {
-  const out = new Set();
-  const re = /(\d{1,2})[:：](\d{2})/g;
-  const s = String(text || '');
-  let m;
-  while ((m = re.exec(s))) {
-    const h = Number(m[1]);
-    const mi = Number(m[2]);
-    if (h < 24 && mi < 60) out.add(String(h).padStart(2, '0') + ':' + m[2]);
-  }
-  return [...out];
-}
-
 function formatIssues(text) {
   const issues = [];
   const t = String(text || '');
@@ -196,6 +180,7 @@ async function runCase(testCase) {
 
   const started = Date.now();
   const calls = [];
+  const fixtures = [];
   let content = '';
   let rounds = 0;
   let error = '';
@@ -260,6 +245,7 @@ async function runCase(testCase) {
         entry.ok = true;
         entry.code = '';
         const fixture = fixtureFor(check.city, check.date, testCase.group);
+        fixtures.push(fixture);
         messages.push({
           role: 'tool',
           tool_call_id: tc.id || `call_${calls.length}`,
@@ -277,9 +263,26 @@ async function runCase(testCase) {
   const allowed = fixtureNumbers(fx);
   numbersIn(testCase.title).forEach((n) => allowed.add(n));
 
+  // 与 App 的 client.js 保持一致：验收对象是用户最终看到的文本
+  let timeGuard = [];
+  if (fixtures.length && content) {
+    const allow = new Set();
+    fixtures.forEach((f) => {
+      (f.hourly || []).forEach((h) => {
+        if (h && h.time) allow.add(String(h.time));
+      });
+    });
+    timesIn(testCase.title || '').forEach((t) => allow.add(t));
+    const g = sanitizeTimes(content, allow);
+    if (g.replaced.length) {
+      timeGuard = g.replaced;
+      content = g.content;
+    }
+  }
+
   const allowedTimes = new Set((fx.hourly || []).map((h) => String(h.time || '')));
   const unsupportedTimes = testCase.needsWeather && content
-    ? timesIn(content).filter((t) => !allowedTimes.has(t))
+    ? Array.from(timesIn(content)).filter((t) => !allowedTimes.has(t))
     : [];
 
   const unsupported = testCase.needsWeather && content
@@ -304,6 +307,7 @@ async function runCase(testCase) {
     calls,
     content,
     unsupportedTimes,
+    timeGuard,
     error,
     latencyMs,
     unsupported,
@@ -374,6 +378,7 @@ function buildReport(results, summary) {
     const notes = [];
     if (r.error) notes.push(r.error);
     if (r.unsupported.length) notes.push('未支持数字: ' + r.unsupported.join(','));
+    if (r.timeGuard && r.timeGuard.length) notes.push('兜底改写: ' + r.timeGuard.join(','));
     if (r.unsupportedTimes && r.unsupportedTimes.length) {
       notes.push('天气数据里没有的时刻: ' + r.unsupportedTimes.join(','));
     }
@@ -444,8 +449,9 @@ async function main() {
     miss: ratio(results.filter((r) => r.needsWeather && r.calls.length === 0).length, weatherCases.length),
     over: ratio(results.filter((r) => !r.needsWeather && r.calls.length > 0).length, nonWeatherCases.length),
     // 幻觉率含两类：带单位的数值，以及 hourly 里不存在的时刻（§10.1 v1.6.1 口径）
+    // 由单条 verdict 统计，避免与判定逻辑分叉（见 issue #7）
     hallucination: ratio(
-      results.filter((r) => r.needsWeather && (r.unsupported.length > 0 || r.unsupportedTimes.length > 0)).length,
+      results.filter((r) => r.needsWeather && r.verdict === 'hallucination').length,
       weatherCases.length
     ),
     vague: ratio(results.filter((r) => r.vague).length, weatherCases.length),

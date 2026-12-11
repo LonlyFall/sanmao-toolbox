@@ -6,6 +6,7 @@
  */
 
 import { buildSystemPrompt, buildUserMessage, TOOLS, PROMPT_VERSION } from './prompt.js';
+import { sanitizeTimes, timesIn } from './times.js';
 
 export const AGENT_ERRORS = {
   MODEL_UNREACHABLE: 'MODEL_UNREACHABLE',
@@ -160,6 +161,7 @@ export function createAgent(options) {
       promptVersion: PROMPT_VERSION,
       model: modelName
     };
+    const payloads = [];
     const messages = [
       systemMessage,
       { role: 'user', content: buildUserMessage({ title: todo.title, note: todo.note, mode: opts.mode }) }
@@ -180,13 +182,28 @@ export function createAgent(options) {
       const toolCalls = Array.isArray(choice.message.tool_calls) ? choice.message.tool_calls : [];
 
       if (!toolCalls.length) {
+        let content = String(choice.message.content || '').trim();
+
+        // 时刻兜底：只查过天气时才管，且用户自己写的时间不算越界
+        if (payloads.length && content) {
+          const allowed = new Set();
+          payloads.forEach((p) => {
+            const hours = p && Array.isArray(p.hourly) ? p.hourly : [];
+            hours.forEach((h) => {
+              if (h && h.time) allowed.add(String(h.time));
+            });
+          });
+          timesIn(String(todo.title || '') + ' ' + String(todo.note || '')).forEach((t) => allowed.add(t));
+
+          const guarded = sanitizeTimes(content, allowed);
+          if (guarded.replaced.length) {
+            trace.timeGuard = guarded.replaced;
+            content = guarded.content;
+          }
+        }
+
         trace.latencyMs = Date.now() - started;
-        return {
-          ok: true,
-          content: String(choice.message.content || '').trim(),
-          errorCode: '',
-          trace
-        };
+        return { ok: true, content, errorCode: '', trace };
       }
 
       // 已经到最后一轮还在要工具：不再给机会，直接兜底
@@ -205,6 +222,7 @@ export function createAgent(options) {
         const tc = toolCalls[i];
         const { entry, payload } = await callTool(tc);
         trace.toolCalls.push(entry);
+        if (payload) payloads.push(payload);
         messages.push({
           role: 'tool',
           tool_call_id: tc.id || `call_${trace.toolCalls.length}`,

@@ -2,8 +2,8 @@
   "name": "三猫工具箱",
   "appid": "__UNI__MMBOX01",
   "description": "轻量化多工具入口，首版：随机闹钟",
-  "versionName": "1.1.6",
-  "versionCode": "116",
+  "versionName": "1.1.7",
+  "versionCode": "117",
   "transformPx": false,
   "app-plus": {
     "usingComponents": true,

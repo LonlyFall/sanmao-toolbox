@@ -251,6 +251,7 @@ export default {
       const t = sug.trace || {};
       const parts = [];
       parts.push(t.toolCalls && t.toolCalls.length ? '查了天气' : '直接回答');
+      if (t.timeGuard && t.timeGuard.length) parts.push('时段已校正');
       if (t.latencyMs) parts.push((t.latencyMs / 1000).toFixed(1) + 's');
       return parts.join(' · ');
     },
