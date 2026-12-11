@@ -134,6 +134,17 @@ Qwen3.5 默认开启深度思考，**必须关闭**，否则延迟翻倍且容�
 | Ollama | 原生 API 用 `"think": false`；OpenAI 兼容端点需实测 | 同上 |
 | llama.cpp | 启动加 `--jinja`，请求带 `chat_template_kwargs.enable_thinking=false` | 同上 |
 
+**客户端强制关闭（v1.6.0 起）**：请求体固定带 `"reasoning_effort": "none"`。
+
+实测（LM Studio 0.3.x + qwen3.5-9b）：
+
+| 参数 | 效果 |
+| --- | --- |
+| `reasoning_effort: "none"` | `reasoning_tokens` 归零，正文正常，延迟从 15s 降到 2s |
+| `chat_template_kwargs.enable_thinking=false` | **无效**，仍产生 291 reasoning tokens |
+
+所以不要依赖服务端界面上的开关——模型重载后它会被重置，表现为"内容为空 + 耗时暴涨"。
+
 **兼容性硬要求**：服务端遇到不认识的字段（`top_k`、`chat_template_kwargs`、`parallel_tool_calls`）必须**静默忽略**。返回 `400 unknown field` 判为不通过。
 
 ### 4.4 响应要求

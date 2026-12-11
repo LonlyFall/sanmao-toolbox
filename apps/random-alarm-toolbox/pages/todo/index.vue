@@ -27,11 +27,27 @@
     </view>
 
     <view class="modes">
-      <view class="mode" :class="{ 'mode-on': mode === 'daily' }" @click="setMode('daily')">
-        <text>日常</text>
-      </view>
-      <view class="mode" :class="{ 'mode-on': mode === 'compact' }" @click="setMode('compact')">
-        <text>简洁</text>
+      <view
+        class="seg"
+        :class="{ 'seg-compact': mode === 'compact' }"
+        @touchstart="segStart"
+        @touchend="segEnd"
+      >
+        <view class="seg-thumb"></view>
+        <view
+          class="seg-item"
+          :class="{ 'seg-on': mode === 'daily' }"
+          @click.stop="setMode('daily')"
+        >
+          <text>日常</text>
+        </view>
+        <view
+          class="seg-item"
+          :class="{ 'seg-on': mode === 'compact' }"
+          @click.stop="setMode('compact')"
+        >
+          <text>简洁</text>
+        </view>
       </view>
       <text class="modes-hint">{{ mode === 'compact' ? '按条列出' : '成段叙述' }}</text>
     </view>
@@ -155,6 +171,7 @@ export default {
       todos: [],
       items: [],
       mode: 'daily',
+      segX: 0,
       cfgReady: false
     };
   },
@@ -165,6 +182,22 @@ export default {
     this.sync();
   },
   methods: {
+    segStart(e) {
+      const t = e.touches && e.touches[0];
+      this.segX = t ? t.clientX : 0;
+    },
+    segEnd(e) {
+      const t = e.changedTouches && e.changedTouches[0];
+      if (!t || !this.segX) {
+        this.segX = 0;
+        return;
+      }
+      const dx = t.clientX - this.segX;
+      this.segX = 0;
+      // 位移太小当点击处理，交给 @click
+      if (Math.abs(dx) < 24) return;
+      this.setMode(dx > 0 ? 'compact' : 'daily');
+    },
     setMode(m) {
       if (this.mode === m) return;
       this.mode = m;
@@ -366,21 +399,46 @@ export default {
   margin-top: 18rpx;
 }
 
-.mode {
-  height: 52rpx;
-  padding: 0 26rpx;
-  border-radius: 26rpx;
+.seg {
+  position: relative;
+  display: flex;
+  width: 236rpx;
+  height: 56rpx;
+  padding: 4rpx;
+  border-radius: 28rpx;
   background: #f1efea;
+  margin-right: 16rpx;
+}
+
+.seg-thumb {
+  position: absolute;
+  top: 4rpx;
+  left: 4rpx;
+  width: calc(50% - 4rpx);
+  height: calc(100% - 8rpx);
+  border-radius: 24rpx;
+  background: #157a52;
+  transition: transform 0.22s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.seg-compact .seg-thumb {
+  transform: translateX(100%);
+}
+
+.seg-item {
+  position: relative;
+  z-index: 2;
+  flex: 1;
   display: flex;
   align-items: center;
-  margin-right: 14rpx;
+  justify-content: center;
   font-size: 22rpx;
   color: #8a8e92;
 }
 
-.mode-on {
-  background: #157a52;
+.seg-on {
   color: #ffffff;
+  font-weight: 500;
 }
 
 .modes-hint {

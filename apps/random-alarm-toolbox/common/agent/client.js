@@ -73,6 +73,12 @@ export function createAgent(options) {
           tools: TOOLS,
           tool_choice: 'auto',
           parallel_tool_calls: false,
+          // 强制关闭思考：LM Studio 的开关会被重载重置，
+          // 实测 reasoning_effort=none 能让 reasoning_tokens 归零
+          reasoning_effort: 'none',
+          // 强制关闭思考：LM Studio 的开关会被重载重置，
+          // 实测 reasoning_effort=none 能让 reasoning_tokens 归零
+          reasoning_effort: 'none',
           temperature: 0.7,
           top_p: 0.8,
           top_k: 20,
