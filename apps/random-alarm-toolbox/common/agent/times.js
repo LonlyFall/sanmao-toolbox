@@ -76,23 +76,27 @@ export function sanitizeTimes(content, allowed) {
   if (replaced.length) {
     // 「上午前」「下午后」这类残留：时间删掉后把方位词也收掉
     text = text.replace(/(上午|午后|下午|傍晚|早上|晚上)\s*(的前|的后|之前|之后|以前|以后|前|后|左右)/g, '$1');
-    // 收空白与重复
-    text = text.replace(/[ \t]{2,}/g, ' ');
-    text = text.replace(/\s*([，。、；：？！）)])\s*/g, '$1');
-    text = text.replace(/（\s*/g, '（');
     text = text.replace(/(上午|午后|傍晚)([\s、，]*)\1/g, '$1');
     text = text.replace(/\s*或\s*/g, '或');
     text = text.replace(/在(?=或)/g, '');
-    // 中文之间不该留空格（时间被删后会剩一个）
-    text = text.replace(/\s+(?=[\u4e00-\u9fa5])/g, '');
+  }
 
+  // 排版清理：与是否发生替换无关，模型自己也可能写出 "** **" 或多余空格
+  text = text.replace(/\*\*\s*\*\*/g, '');
+  text = text.replace(/(\*\*)\s+|\s+(\*\*)/g, '$1$2');
+
+  if (replaced.length) {
+    // 中文之间不该留空格（时间被删后会剩一个）
+    text = text.replace(/[ \t]{2,}/g, ' ');
+    text = text.replace(/\s+(?=[\u4e00-\u9fa5])/g, '');
+    text = text.replace(/\s*([，。、；：？！）)])\s*/g, '$1');
     // 「在午后…（约午后）」这类括号重复：前面已经说过就整块删掉
     text = text.replace(/（\s*(?:约|大约)?\s*(上午|午后|傍晚)\s*(?:左右)?\s*）/g, (whole, word, offset) => {
       const before = text.slice(Math.max(0, offset - 16), offset);
       return before.includes(word) ? '' : word;
     });
-    // 时间删掉后剩下的「（约）」「（）」之类空壳
-    text = text.replace(/（\s*(?:约|大约)?\s*(?:左右|前后)?\s*）/g, '');
+    // 空壳括号：内容只剩「比如/约/左右」这类连接词，或已成空
+    text = text.replace(/（\s*(?:比如|例如|约|大约|大概|左右|前后)?\s*[，。、；：]*\s*）/g, '');
   }
 
   return { content: text, replaced };

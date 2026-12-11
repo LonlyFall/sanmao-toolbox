@@ -41,11 +41,11 @@ git pull
 
 # 串行跑三轮，不要并行 —— 并发会抢 GPU，p50 失真
 node tools/contract-test.mjs --base http://127.0.0.1:1234 --model qwen3.5-9b \
-  --out docs/reports/contract-qwen-r17.md
+  --out docs/reports/contract-qwen-r23.md
 node tools/contract-test.mjs --base http://127.0.0.1:1234 --model qwen3.5-9b \
-  --out docs/reports/contract-qwen-r18.md
+  --out docs/reports/contract-qwen-r24.md
 node tools/contract-test.mjs --base http://127.0.0.1:1234 --model qwen3.5-9b \
-  --out docs/reports/contract-qwen-r19.md
+  --out docs/reports/contract-qwen-r25.md
 ```
 
 **不要改 `prompt.js`**。要试新措辞，复制一份用 `--prompt <副本>`，跟上一轮的做法一样。
@@ -70,8 +70,8 @@ node tools/contract-test.mjs --base http://127.0.0.1:1234 --model qwen3.5-9b \
 
 ## 五、产出
 
-1. `contract-qwen-r17/r18/r19.md` 三份报告
-2. 在 `docs/reports/contract-qwen-summary.md` 后面加**第九节**：三轮指标表、失败用例清单、与 r14–r16 的对比
+1. `contract-qwen-r23/r24/r25.md` 三份报告（编号顺延：r17–r19 见第八节、r20–r22 见第十节）
+2. 在 `docs/reports/contract-qwen-summary.md` 后面加**第十一节**：三轮指标表、失败用例清单、与 r14–r16 的对比
 3. 单独一段说明**指标变严前后的差异**：哪些用例以前 pass、现在被时刻校验抓出来
 
 ---

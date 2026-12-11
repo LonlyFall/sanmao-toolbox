@@ -14,7 +14,9 @@ export const AGENT_ERRORS = {
   MODEL_TIMEOUT: 'MODEL_TIMEOUT',
   BAD_RESPONSE: 'BAD_RESPONSE',
   MAX_ROUNDS: 'MAX_ROUNDS',
-  BAD_ARGS: 'BAD_ARGS'
+  BAD_ARGS: 'BAD_ARGS',
+  NO_WEATHER_DATA: 'NO_WEATHER_DATA',
+  NO_WEATHER_DATA: 'NO_WEATHER_DATA'
 };
 
 function parseArgs(raw) {
@@ -199,6 +201,17 @@ export function createAgent(options) {
           if (guarded.replaced.length) {
             trace.timeGuard = guarded.replaced;
             content = guarded.content;
+          }
+        }
+
+        // 没调过工具却给出天气数值或"已为您查询"——属于编造，宁可不显示
+        if (!payloads.length && content) {
+          const claimsWeather = /(℃|°C|％|%)/.test(content);
+          const claimsQueried = /(已为您查询|已查询|我已查|查到.*天气)/.test(content);
+          if (claimsWeather || claimsQueried) {
+            trace.latencyMs = Date.now() - started;
+            trace.noDataClaim = true;
+            return { ok: false, content: '', errorCode: AGENT_ERRORS.NO_WEATHER_DATA, trace };
           }
         }
 

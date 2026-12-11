@@ -160,6 +160,8 @@ const ERROR_TEXT = {
   MODEL_TIMEOUT: '模型响应太慢，稍后重试',
   MAX_ROUNDS: '这次没想出合适建议，可以稍后重试',
   BAD_RESPONSE: '模型返回的格式不对',
+  NO_WEATHER_DATA: '模型没查天气却写了天气数据，已拦下，重试一次',
+  NO_WEATHER_DATA: '模型没查天气却写了天气数据，已拦下，重试一次',
   INTERRUPTED: '上次没生成完，重试一下'
 };
 
