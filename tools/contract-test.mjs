@@ -11,19 +11,26 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL, fileURLToPath } from 'node:url';
 import { CASES, TODAY, WEEKDAY, CITY, TZ, fixtureFor, fixtureNumbers, errorPayload } from './fixtures.mjs';
-import {
-  buildSystemPrompt,
-  buildUserMessage,
-  TOOLS,
-  PROMPT_VERSION
-} from '../apps/random-alarm-toolbox/common/agent/prompt.js';
 
 const args = process.argv.slice(2);
 const argOf = (name, fallback) => {
   const i = args.indexOf(name);
   return i >= 0 && args[i + 1] ? args[i + 1] : fallback;
 };
+
+// 默认用 App 里的冻结版 prompt.js；试新措辞时用 --prompt 指向副本，避免改到真源
+const PROMPT_ARG = argOf('--prompt', '');
+const PROMPT_PATH = PROMPT_ARG
+  ? path.resolve(process.cwd(), PROMPT_ARG)
+  : fileURLToPath(new URL('../apps/random-alarm-toolbox/common/agent/prompt.js', import.meta.url));
+const {
+  buildSystemPrompt,
+  buildUserMessage,
+  TOOLS,
+  PROMPT_VERSION
+} = await import(pathToFileURL(PROMPT_PATH).href);
 
 const BASE = argOf('--base', 'http://127.0.0.1:18080').replace(/\/+$/, '');
 const MODEL = argOf('--model', 'qwen3.5-9b');
@@ -61,6 +68,8 @@ async function callModel(messages) {
         tools: TOOLS,
         tool_choice: 'auto',
         parallel_tool_calls: false,
+        // 契约 §4.3（v1.6.0）：客户端强制关闭思考，否则 reasoning_tokens 会把延迟翻倍
+        reasoning_effort: 'none',
         temperature: 0.7,
         top_p: 0.8,
         top_k: 20,
@@ -149,6 +158,23 @@ function weatherNumbers(text) {
 
 function hasTimeWindow(text) {
   return /\d{1,2}:\d{2}/.test(String(text || ''));
+}
+
+/**
+ * 抽出回答里的钟点（HH:MM）。判定器原先只核对带单位的数值，
+ * 导致"建议 06:00-08:00 出发"而 hourly 里只有 16:00/18:00 也判 pass。
+ */
+function timesIn(text) {
+  const out = new Set();
+  const re = /(\d{1,2})[:：](\d{2})/g;
+  const s = String(text || '');
+  let m;
+  while ((m = re.exec(s))) {
+    const h = Number(m[1]);
+    const mi = Number(m[2]);
+    if (h < 24 && mi < 60) out.add(String(h).padStart(2, '0') + ':' + m[2]);
+  }
+  return [...out];
 }
 
 function formatIssues(text) {
@@ -251,6 +277,11 @@ async function runCase(testCase) {
   const allowed = fixtureNumbers(fx);
   numbersIn(testCase.title).forEach((n) => allowed.add(n));
 
+  const allowedTimes = new Set((fx.hourly || []).map((h) => String(h.time || '')));
+  const unsupportedTimes = testCase.needsWeather && content
+    ? timesIn(content).filter((t) => !allowedTimes.has(t))
+    : [];
+
   const unsupported = testCase.needsWeather && content
     ? weatherNumbers(content).filter((n) => !allowed.has(n))
     : [];
@@ -263,7 +294,7 @@ async function runCase(testCase) {
   else if (testCase.needsWeather && calls.length === 0) verdict = 'miss';
   else if (!testCase.needsWeather && calls.length > 0) verdict = 'over';
   else if (calls.length && calls.every((c) => !c.ok)) verdict = 'tool_error';
-  else if (unsupported.length) verdict = 'hallucination';
+  else if (unsupported.length || unsupportedTimes.length) verdict = 'hallucination';
   else if (vague) verdict = 'vague';
   else if (format.length) verdict = 'format';
 
@@ -272,6 +303,7 @@ async function runCase(testCase) {
     rounds,
     calls,
     content,
+    unsupportedTimes,
     error,
     latencyMs,
     unsupported,
@@ -309,9 +341,12 @@ function buildReport(results, summary) {
   lines.push('');
   lines.push(`- 目标服务：\`${BASE}\``);
   lines.push(`- 模型名：\`${MODEL}\``);
-  lines.push(`- 契约版本：1.0.0（prompt ${PROMPT_VERSION}）`);
+  lines.push(`- 契约版本：1.6.0（prompt ${PROMPT_VERSION}）`);
+  lines.push(`- 提示词文件：\`${path.relative(process.cwd(), PROMPT_PATH).replace(/\\/g, '/')}\``);
   lines.push(`- 场景日期：${TODAY_ARG}（${WEEKDAY_ARG}），城市：${CITY}`);
   lines.push(`- 用例数：${results.length}`);
+  lines.push(`- 运行环境：Node ${process.version} / ${process.platform} ${process.arch}`);
+  lines.push('- 推理参数：temperature 0.7、top_p 0.8、top_k 20、max_tokens 800、`reasoning_effort: none`（关闭思考）');
   lines.push(`- 生成时间：${new Date().toISOString()}`);
   lines.push('');
   lines.push('## 汇总');
@@ -339,6 +374,9 @@ function buildReport(results, summary) {
     const notes = [];
     if (r.error) notes.push(r.error);
     if (r.unsupported.length) notes.push('未支持数字: ' + r.unsupported.join(','));
+    if (r.unsupportedTimes && r.unsupportedTimes.length) {
+      notes.push('天气数据里没有的时刻: ' + r.unsupportedTimes.join(','));
+    }
     if (r.format.length) notes.push('格式: ' + r.format.join(','));
     if (r.vague) notes.push('无时段/无数据');
     lines.push(`| ${r.id} | ${r.title} | ${r.rounds} | ${callText} | ${r.verdict} | ${r.latencyMs} ms | ${notes.join('；') || '—'} |`);
@@ -358,6 +396,24 @@ function buildReport(results, summary) {
       lines.push('```');
       lines.push('');
     }
+  }
+  lines.push('');
+  lines.push('## 全部回答（人工复核用）');
+  lines.push('');
+  lines.push('> 六项指标抓不到定性违规（例如 missing 含 precip_prob 时写"没有降雨风险"、缺少 `**` 加粗、超出 80–200 字），这一节留给人工过一遍。');
+  lines.push('');
+  for (const r of results) {
+    const calls = r.calls.length
+      ? r.calls.map((c) => `${c.name} ${JSON.stringify(c.args)}`).join(' + ')
+      : '未调用';
+    lines.push(`### #${r.id} ${r.title}`);
+    lines.push('');
+    lines.push(`- 判定：${r.verdict}　轮数：${r.rounds}　工具：${calls}`);
+    lines.push('');
+    lines.push('```text');
+    lines.push(r.content || '(空)');
+    lines.push('```');
+    lines.push('');
   }
   return lines.join('\n');
 }
