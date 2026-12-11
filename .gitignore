@@ -33,3 +33,6 @@ Thumbs.db
 
 # 本地数据库
 data/
+
+# 从 E 盘复制过来的模型侧资料（含课程 pptx/docx，不适合进代码仓库）
+model-side/
