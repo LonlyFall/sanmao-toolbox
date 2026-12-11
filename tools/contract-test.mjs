@@ -341,7 +341,7 @@ function buildReport(results, summary) {
   lines.push('');
   lines.push(`- 目标服务：\`${BASE}\``);
   lines.push(`- 模型名：\`${MODEL}\``);
-  lines.push(`- 契约版本：1.6.0（prompt ${PROMPT_VERSION}）`);
+  lines.push(`- 契约版本：1.6.1（prompt ${PROMPT_VERSION}）`);
   lines.push(`- 提示词文件：\`${path.relative(process.cwd(), PROMPT_PATH).replace(/\\/g, '/')}\``);
   lines.push(`- 场景日期：${TODAY_ARG}（${WEEKDAY_ARG}），城市：${CITY}`);
   lines.push(`- 用例数：${results.length}`);
@@ -443,7 +443,11 @@ async function main() {
   const summary = {
     miss: ratio(results.filter((r) => r.needsWeather && r.calls.length === 0).length, weatherCases.length),
     over: ratio(results.filter((r) => !r.needsWeather && r.calls.length > 0).length, nonWeatherCases.length),
-    hallucination: ratio(results.filter((r) => r.needsWeather && r.unsupported.length > 0).length, weatherCases.length),
+    // 幻觉率含两类：带单位的数值，以及 hourly 里不存在的时刻（§10.1 v1.6.1 口径）
+    hallucination: ratio(
+      results.filter((r) => r.needsWeather && (r.unsupported.length > 0 || r.unsupportedTimes.length > 0)).length,
+      weatherCases.length
+    ),
     vague: ratio(results.filter((r) => r.vague).length, weatherCases.length),
     argValid: totalCalls ? ratio(validCalls, totalCalls) : 1,
     formatValid: ratio(answered.filter((r) => r.format.length === 0).length, answered.length || 1),
