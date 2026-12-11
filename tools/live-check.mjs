@@ -20,6 +20,7 @@ const MODEL_BASE = argOf('--model', 'http://127.0.0.1:1234');
 const MODEL_NAME = argOf('--name', 'qwen3.5-9b');
 const GATEWAY = argOf('--gateway', 'http://127.0.0.1:7801');
 const CITY = argOf('--city', '广州');
+const MODE = argOf('--mode', 'daily');
 
 const now = new Date();
 const p = (n) => String(n).padStart(2, '0');
@@ -53,9 +54,9 @@ const agent = createAgent({
   postJSON
 });
 
-const out = await agent.suggest({ title: TODO });
+const out = await agent.suggest({ title: TODO }, { mode: MODE });
 
-console.log('待办：' + TODO);
+console.log('待办：' + TODO + '  模式：' + MODE);
 console.log('轮数：' + out.trace.rounds + '，耗时：' + out.trace.latencyMs + 'ms');
 for (const c of out.trace.toolCalls) {
   console.log(`工具：${c.name}(${JSON.stringify(c.args)}) → ${c.ok ? 'ok' : c.errorCode}`);

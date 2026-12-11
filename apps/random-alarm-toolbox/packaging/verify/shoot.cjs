@@ -95,14 +95,20 @@ window.MMBoxNative = {
         id: 't1', title: '明天记得去跑步', note: '', createdAt: now, updatedAt: now, status: 'open',
         suggestion: {
           state: 'ok',
-          content: '明天广州晴，14–21℃，湿度 62%。建议 16:00–18:00 去跑，那时 21℃、湿度 60%，比上午舒服。',
+          content: '明天广州**中雨**，气温 **11–14℃**，降水概率最高 **92%**。建议**改到室内**或取消跑步；若坚持出门，注意 **18:00** 前后雨势最大。',
           trace: { rounds: 2, latencyMs: 4800, toolCalls: [{ name: 'get_weather', ok: true }] },
           createdAt: now
         }
       },
       {
         id: 't2', title: '下午三点开会，准备材料', note: '', createdAt: now - 60000, updatedAt: now - 60000,
-        status: 'open', suggestion: { state: 'pending', createdAt: now }
+        status: 'open',
+        suggestion: {
+          state: 'ok',
+          content: '- 今天 **多云**，气温 **14–19℃**，室内开会不受影响。\n- 建议 **14:30** 前把材料打印好，避开 **15:00** 的会议高峰。\n- 会议室空调偏冷，带件**薄外套**。',
+          trace: { rounds: 1, latencyMs: 2600, toolCalls: [] },
+          createdAt: now - 30000
+        }
       },
       {
         id: 't3', title: '给妈妈打电话', note: '', createdAt: now - 120000, updatedAt: now - 120000,
@@ -113,7 +119,8 @@ window.MMBoxNative = {
       modelBase: 'http://192.168.1.10:1234',
       modelName: 'qwen3.5-9b',
       gatewayBase: 'http://192.168.1.10:7801',
-      city: '广州'
+      city: '广州',
+      mode: 'daily'
     }));
   });
   await page.evaluate(() => { location.hash = '#/pages/todo/index'; });

@@ -26,8 +26,18 @@
       </view>
     </view>
 
+    <view class="modes">
+      <view class="mode" :class="{ 'mode-on': mode === 'daily' }" @click="setMode('daily')">
+        <text>日常</text>
+      </view>
+      <view class="mode" :class="{ 'mode-on': mode === 'compact' }" @click="setMode('compact')">
+        <text>简洁</text>
+      </view>
+      <text class="modes-hint">{{ mode === 'compact' ? '按条列出' : '成段叙述' }}</text>
+    </view>
+
     <view class="list">
-      <view v-for="t in todos" :key="t.id" class="card" :class="{ 'card-done': t.status === 'done' }">
+      <view v-for="t in items" :key="t.id" class="card" :class="{ 'card-done': t.status === 'done' }">
         <view class="row">
           <view class="check" :class="{ 'check-on': t.status === 'done' }" @click="toggle(t.id)">
             <text v-if="t.status === 'done'" class="check-mark">✓</text>
@@ -39,10 +49,19 @@
         <view v-if="t.suggestion && t.status !== 'done'" class="sug">
           <text v-if="t.suggestion.state === 'pending'" class="sug-pending">正在想…</text>
 
-          <text
+          <view
             v-else-if="t.suggestion.state === 'ok' || t.suggestion.state === 'stale'"
-            class="sug-text"
-          >{{ t.suggestion.content }}</text>
+            class="sug-body"
+          >
+            <view v-for="(line, li) in t.blocks" :key="li" class="sug-line">
+              <text class="sug-text"
+                ><text
+                  v-for="(seg, si) in line"
+                  :key="si"
+                  :class="{ kw: seg.bold }"
+                >{{ seg.text }}</text></text>
+            </view>
+          </view>
 
           <view v-else class="sug-fail">
             <text class="fail-text">{{ errorText(t.suggestion) }}</text>
@@ -84,6 +103,40 @@ function isoLocal(d) {
   return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
 }
 
+/** 把 **关键词** 切成片段；模型没给标记时，自动给时间/温度/百分比加粗 */
+function parseRich(text) {
+  let src = String(text || '');
+  if (!/\*\*[^*]+\*\*/.test(src)) {
+    const patterns = [
+      /\d{1,2}:\d{2}(?:\s*[–\-~]\s*\d{1,2}:\d{2})?/g,
+      /\d+(?:\.\d+)?\s*(?:℃|度|%|％)/g,
+      /\d+\s*[-–~]\s*\d+\s*级/g
+    ];
+    patterns.forEach((re) => {
+      src = src.replace(re, (m) => '**' + m + '**');
+    });
+  }
+
+  const seg = /\*\*([^*]+)\*\*/;
+  return src
+    .split(/\n+/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const out = [];
+      let rest = line;
+      let m = seg.exec(rest);
+      while (m) {
+        if (m.index > 0) out.push({ text: rest.slice(0, m.index), bold: false });
+        out.push({ text: m[1], bold: true });
+        rest = rest.slice(m.index + m[0].length);
+        m = seg.exec(rest);
+      }
+      if (rest) out.push({ text: rest, bold: false });
+      return out;
+    });
+}
+
 const ERROR_TEXT = {
   NO_CONFIG: '还没配置模型地址',
   MODEL_UNREACHABLE: '连不上电脑上的模型服务，检查地址和是否已启动',
@@ -100,17 +153,31 @@ export default {
       statusBar: statusBarHeight(),
       draft: '',
       todos: [],
+      items: [],
+      mode: 'daily',
       cfgReady: false
     };
   },
   onShow() {
     // 只初始化一次：从设置页返回时重新 init 会把在途的建议误判为中断
     if (!store.state.loaded) store.init();
+    this.mode = store.state.config.mode === 'compact' ? 'compact' : 'daily';
     this.sync();
   },
   methods: {
+    setMode(m) {
+      if (this.mode === m) return;
+      this.mode = m;
+      store.saveConfig({ mode: m });
+      toast(m === 'compact' ? '简洁模式：下一条起生效' : '日常模式：下一条起生效');
+    },
     sync() {
       this.todos = store.state.todos.slice();
+      this.items = this.todos.map((t) => {
+        const sug = t.suggestion;
+        const showable = sug && (sug.state === 'ok' || sug.state === 'stale');
+        return Object.assign({}, t, { blocks: showable ? parseRich(sug.content) : [] });
+      });
       this.cfgReady = store.isConfigured();
       // 桌面小组件读不到 localStorage，摘要要推给原生
       const open = this.todos.filter((t) => t.status === 'open');
@@ -176,7 +243,7 @@ export default {
         postJSON
       });
 
-      const r = await agent.suggest({ title: todo.title, note: todo.note });
+      const r = await agent.suggest({ title: todo.title, note: todo.note }, { mode: this.mode });
 
       if (r.ok) {
         store.setSuggestion(todo.id, {
@@ -293,6 +360,34 @@ export default {
   color: #ffffff;
 }
 
+.modes {
+  display: flex;
+  align-items: center;
+  margin-top: 18rpx;
+}
+
+.mode {
+  height: 52rpx;
+  padding: 0 26rpx;
+  border-radius: 26rpx;
+  background: #f1efea;
+  display: flex;
+  align-items: center;
+  margin-right: 14rpx;
+  font-size: 22rpx;
+  color: #8a8e92;
+}
+
+.mode-on {
+  background: #157a52;
+  color: #ffffff;
+}
+
+.modes-hint {
+  font-size: 19rpx;
+  color: #b0b2b4;
+}
+
 .list {
   flex: 1;
   margin-top: 26rpx;
@@ -368,10 +463,24 @@ export default {
   color: #a8abae;
 }
 
+.sug-body {
+  display: flex;
+  flex-direction: column;
+}
+
+.sug-line {
+  margin-top: 6rpx;
+}
+
 .sug-text {
   font-size: 24rpx;
   color: #4a4d50;
   line-height: 1.75;
+}
+
+.kw {
+  font-weight: 600;
+  color: #16181a;
 }
 
 .sug-fail {

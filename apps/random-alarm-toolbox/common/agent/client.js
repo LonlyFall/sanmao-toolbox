@@ -145,7 +145,7 @@ export function createAgent(options) {
    * 生成一条建议。
    * @returns {{ok:boolean, content:string, errorCode:string, trace:object}}
    */
-  async function suggest(todo) {
+  async function suggest(todo, opts = {}) {
     const started = Date.now();
     const trace = {
       rounds: 0,
@@ -156,7 +156,7 @@ export function createAgent(options) {
     };
     const messages = [
       systemMessage,
-      { role: 'user', content: buildUserMessage({ title: todo.title, note: todo.note }) }
+      { role: 'user', content: buildUserMessage({ title: todo.title, note: todo.note, mode: opts.mode }) }
     ];
 
     for (let round = 0; round < maxRounds; round += 1) {

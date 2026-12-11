@@ -5,7 +5,7 @@
  * 模型侧与客户端侧都用这里的原文，避免两处漂移。
  */
 
-export const PROMPT_VERSION = '1.5.0';
+export const PROMPT_VERSION = '1.6.0';
 
 const WEEK_SHORT = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 
@@ -38,9 +38,14 @@ const SYSTEM_TEMPLATE = `你在一个中文待办 App 里，负责把一条待�
    - 有 hourly：给出具体时段（如 16:00–18:00），并引用该时段数组里的数值；
    - 没有 hourly：只给"上午/午后/傍晚"这类半天级建议，引用当天最高/最低温，
      不要出现"某个时刻多少度"。
-5. 用 2–4 句话，80–200 字，纯文本，不要 JSON、不要 Markdown 标题或表格。
-6. 工具失败或数据不足时，直说拿不到天气，再给不依赖天气的安排。
-7. 不要建议设置闹钟、提醒或修改待办，那属于其他模块。`;
+5. 输出里必须把关键词用 ** 包起来，方便前端加粗。关键词指：具体时段、温度、
+   降水概率、风力等级、以及"适合/不适合/建议取消"这类结论词。
+6. 格式按用户消息里的「格式」执行：
+   - 日常：2–4 句连贯的话，80–200 字；
+   - 简洁：每条一行、以「- 」开头，2–4 条，每条不超过 30 字。
+   两种格式都不要 JSON、不要 Markdown 标题或表格。
+7. 工具失败或数据不足时，直说拿不到天气，再给不依赖天气的安排。
+8. 不要建议设置闹钟、提醒或修改待办，那属于其他模块。`;
 
 export function buildSystemPrompt({ today, weekday, city, tz = 'Asia/Shanghai' }) {
   return SYSTEM_TEMPLATE
@@ -51,9 +56,10 @@ export function buildSystemPrompt({ today, weekday, city, tz = 'Asia/Shanghai' }
     .replace('{{dateTable}}', buildDateTable(today));
 }
 
-export function buildUserMessage({ title, note }) {
+export function buildUserMessage({ title, note, mode }) {
   let text = '待办：' + String(title || '').trim();
   if (note && String(note).trim()) text += '\n补充：' + String(note).trim();
+  text += '\n格式：' + (mode === 'compact' ? '简洁' : '日常');
   return text;
 }
 
