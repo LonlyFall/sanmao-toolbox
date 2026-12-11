@@ -160,7 +160,7 @@ CHANGELOG.md                版本更新记录
 <!-- auto:begin 由 .github/workflows/update-readme.yml 生成，改动会在下次 push 时被覆盖 -->
 ## 最近更新
 
-当前版本 **1.5.0**（Android 1.1.6 · 契约 v1.6.1）。
+当前版本 **1.5.0**（Android 1.1.7 · 契约 v1.6.1）。
 
 ### 1.5.0（2026-12-11）
 
