@@ -345,7 +345,7 @@ function buildReport(results, summary) {
   lines.push('');
   lines.push(`- 目标服务：\`${BASE}\``);
   lines.push(`- 模型名：\`${MODEL}\``);
-  lines.push(`- 契约版本：1.7.1（prompt ${PROMPT_VERSION}）`);
+  lines.push(`- 契约版本：1.7.2（prompt ${PROMPT_VERSION}）`);
   lines.push(`- 提示词文件：\`${path.relative(process.cwd(), PROMPT_PATH).replace(/\\/g, '/')}\``);
   lines.push(`- 场景日期：${TODAY_ARG}（${WEEKDAY_ARG}），城市：${CITY}`);
   lines.push(`- 用例数：${results.length}`);
