@@ -1,6 +1,6 @@
 {
   "name": "sanmao-toolbox",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "private": true,
   "description": "三猫工具箱：随机闹钟 + 智能待办（本地模型 + 天气工具调用）",
   "scripts": {

@@ -209,7 +209,7 @@ export default {
     },
     appVersion() {
       const d = store.state.device;
-      return (d && d.version) || '1.1.9';
+      return (d && d.version) || '1.1.10';
     }
   },
   onShow() {

@@ -1,4 +1,4 @@
-# 实验要求 · 契约 v1.7.0（time_slots 白名单）
+# 实验要求 · 契约 v1.7.1（定性表述约束）
 
 > 给单独负责模型测试的窗口看。读完这一页就能开工。
 > 上一轮（v1.6.1 + 客户端兜底）的结论见 `docs/reports/contract-qwen-summary.md` 第十节。
@@ -10,8 +10,8 @@
 | 项 | 变化 |
 | --- | --- |
 | 工具响应 | 新增 `time_slots`：`hourly` 里实际存在的时刻；没有逐小时数据时为 `[]` |
-| 提示词 | `prompt.js` 升 **1.7.0**，规则 4 由**否定式**改为**白名单式** |
-| 契约 | v1.7.0 |
+| 提示词 | `prompt.js` 升 **1.7.1**：在 1.7.0 白名单基础上补两条定性约束 |
+| 契约 | v1.7.1 |
 | 客户端兜底 | 不变，仍在（`common/agent/times.js`），作为最后一道闸 |
 
 ### 为什么不再堆"不许"
@@ -28,6 +28,18 @@ v1.7.0 换成白名单：把可用时刻直接摆出来，让它"从列表里挑
    - time_slots 非空：只能从中挑……
    - time_slots 为空：不得出现任何钟点，只给半天级建议。
    - 待办说"早上/上午"但白名单里没有：说明这段时间没有逐小时数据，给出白名单里的可选项。
+```
+
+### 1.7.1 补的两条（本轮新增）
+
+v1.7.0 把兜底从 5 次压到 0，但 r23 #11 仍写了「早上时段通常降雨风险更低」——**没有任何早晨数据，却做了比较**。
+时刻和数值都没编，指标不扣分，但这是无依据的断言。因此补：
+
+```
+- 待办所指的时段不在 time_slots 里时，不得对该时段做任何天气评价或比较
+  （例如"早上雨更少""傍晚更凉快""早晨通常更干燥"），只能说该时段没有数据。
+- 没数据时用"无法判断该时段的情况"，不要下"适合/不适合"这类结论——
+  没有数据不等于天气不好。
 ```
 
 ---
@@ -56,14 +68,14 @@ git pull
 
 # 串行三轮，不要并行（并发抢 GPU，p50 作废）
 node tools/contract-test.mjs --base http://127.0.0.1:1234 --model qwen3.5-9b \
-  --out docs/reports/contract-qwen-r23.md
+  --out docs/reports/contract-qwen-r26.md
 node tools/contract-test.mjs --base http://127.0.0.1:1234 --model qwen3.5-9b \
-  --out docs/reports/contract-qwen-r24.md
+  --out docs/reports/contract-qwen-r27.md
 node tools/contract-test.mjs --base http://127.0.0.1:1234 --model qwen3.5-9b \
-  --out docs/reports/contract-qwen-r25.md
+  --out docs/reports/contract-qwen-r28.md
 ```
 
-编号顺延：r17–r19 见第八节，r20–r22 见第十节，本轮 r23–r25 写**第十一节**。
+编号顺延：r20–r22 见第十节，r23–r25 见第十一节，本轮 r26–r28 写**第十二节**。
 
 **不要改 `prompt.js`**。要试新措辞，复制一份用 `--prompt <副本>`。
 
@@ -88,9 +100,9 @@ node tools/contract-test.mjs --base http://127.0.0.1:1234 --model qwen3.5-9b \
 
 ## 五、产出
 
-1. `contract-qwen-r23/r24/r25.md`
-2. `contract-qwen-summary.md` 追加**第十一节**：三轮指标、兜底次数、#11 的原话
-3. 一段对比：v1.6.1（兜底 5 次 / 60 条）vs v1.7.0
+1. `contract-qwen-r26/r27/r28.md`
+2. `contract-qwen-summary.md` 追加**第十二节**：三轮指标、兜底次数、#11 原话
+3. 一段对比：v1.7.0（兜底 0，但 #11 有定性断言）vs v1.7.1
 
 ---
 
