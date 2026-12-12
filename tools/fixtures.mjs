@@ -53,6 +53,7 @@ function dailyFixture(city, date) {
     },
     now: { temp_c: 19, humidity: 62, condition: '晴' },
     hourly: null,
+    time_slots: [],
     missing: ['precip_prob', 'hourly']
   };
 }
@@ -66,6 +67,7 @@ function hourlyFixture(city, date) {
     { time: '16:00', temp_c: 21, humidity: 60, precip_prob: 5 },
     { time: '18:00', temp_c: 19, humidity: 68, precip_prob: 10 }
   ];
+  base.time_slots = ['16:00', '18:00'];
   base.missing = [];
   return base;
 }

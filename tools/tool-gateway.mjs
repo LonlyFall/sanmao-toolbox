@@ -96,6 +96,17 @@ function ok(payload) {
   return { ok: true, ...payload };
 }
 
+/**
+ * 把 hourly 里实际存在的时刻单独列成 time_slots。
+ * 模型要"给早上配个钟点"时，直接从这张白名单里挑，比让它自己扫 hourly 数组可靠。
+ */
+function withTimeSlots(payload) {
+  payload.time_slots = Array.isArray(payload.hourly)
+    ? payload.hourly.map((h) => h && h.time).filter(Boolean)
+    : [];
+  return payload;
+}
+
 function fail(code, message) {
   return { ok: false, error: { code, message } };
 }
@@ -194,7 +205,7 @@ async function fromAmap(city, date, need) {
     missing: ['precip_prob', 'hourly']
   };
 
-  return ok(payload);
+  return ok(withTimeSlots(payload));
 }
 
 async function attachNow(payload, city) {
@@ -324,7 +335,7 @@ async function fromQWeather(city, date, need, today) {
     /* 逐小时失败就只给当天概况 */
   }
 
-  return ok(payload);
+  return ok(withTimeSlots(payload));
 }
 
 // ---------- Open-Meteo（无需 Key，带逐小时与降水概率） ----------
@@ -436,13 +447,13 @@ async function fromOpenMeteo(city, date, need, today) {
     }
   }
 
-  return ok(payload);
+  return ok(withTimeSlots(payload));
 }
 
 async function build(city, date, need, today) {
   if (USE_FIXTURE) {
     const fx = fixtureFor(city, date, need === 'hourly' ? 'hourly' : 'daily');
-    return ok({ ...fx, provider: 'fixture' });
+    return ok(withTimeSlots({ ...fx, provider: 'fixture' }));
   }
 
   // 和风 > Open-Meteo > 高德；可用 WEATHER_PROVIDER 强制指定
