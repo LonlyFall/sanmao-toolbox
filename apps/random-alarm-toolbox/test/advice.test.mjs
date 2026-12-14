@@ -4,6 +4,7 @@
  */
 
 import { resolveTodoDate } from '../common/agent/parse/date-resolver.js';
+import { buildUserMessage } from '../common/agent/llm/prompt.js';
 import {
   SCHEMA_VERSION,
   parseAdvice,
@@ -222,6 +223,13 @@ check('歧义澄清带可查日天气', weekendClarify.indexOf('14–21℃') >= 
 
 check('wrongDatesIn 能抓 12月11日', wrongDatesIn('今晚（12月11日）写报告', '2026-12-10').length === 1);
 check('wrongDatesIn 放过正确日期', wrongDatesIn('2026-12-10 写报告', '2026-12-10').length === 0);
+
+// 「早上八点吃肠粉」：模型会把时间从事项里摘掉，靠 dueAt 把时段传回给模型
+const DUE = new Date(2026, 11, 15, 8, 0, 0).getTime();
+const msgWithDue = buildUserMessage({ title: '早上八点吃肠粉', dueAt: DUE });
+check('用户消息带提醒时间', /提醒时间（已定/.test(msgWithDue) && /08:00/.test(msgWithDue), msgWithDue);
+check('提醒时间落在正确的日子', /2026-12-15 08:00/.test(msgWithDue), msgWithDue);
+check('没设时间时不出现该行', !/提醒时间（已定/.test(buildUserMessage({ title: '吃肠粉' })));
 
 console.log('');
 console.log(`PASS ${pass}   FAIL ${fail}`);

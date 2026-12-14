@@ -35,21 +35,8 @@
           <text class="quick-count">{{ rawLen }}/500</text>
         </view>
         <view class="quick-actions">
-          <view class="quick-mode">
-            <view
-              class="qm"
-              :class="{ 'qm-on': mode === 'daily' }"
-              @click="mode = 'daily'"
-            >
-              <text>日常</text>
-            </view>
-            <view
-              class="qm"
-              :class="{ 'qm-on': mode === 'compact' }"
-              @click="mode = 'compact'"
-            >
-              <text>简洁</text>
-            </view>
+          <view class="mode-switch" @click="mode = mode === 'daily' ? 'compact' : 'daily'">
+            <text class="mode-switch-text">{{ mode === 'compact' ? '简洁' : '日常' }}</text>
           </view>
           <view class="parse-btn" :class="{ 'parse-btn-off': parsing || !rawText.trim() }" @click="runParse">
             <text>{{ parsing ? '识别中…' : '识别并创建' }}</text>
@@ -464,7 +451,9 @@ export default {
       return ms > Date.now() ? ms : null;
     },
     createFromDraft(draft) {
-      const title = String((draft && draft.title) || '').trim();
+      // 保留用户原话：模型会把「早上八点」从事项里摘掉，导致生成建议时看不到时段
+      const raw = String(this.rawText || '').trim();
+      const title = (raw && raw.length <= 60 ? raw : String((draft && draft.title) || '').trim());
       if (!title) {
         // 没识别出事项时退回表单，不建空待办
         this.applyDraft(draft || {});
@@ -721,29 +710,19 @@ export default {
   line-height: 1.5;
 }
 
-.quick-mode {
-  display: flex;
-  align-items: center;
-  height: 64rpx;
-  padding: 4rpx;
-  border-radius: 32rpx;
-  background: #eceae5;
-}
-
-.qm {
+.mode-switch {
   height: 56rpx;
-  padding: 0 22rpx;
+  padding: 0 24rpx;
   display: flex;
   align-items: center;
   justify-content: center;
   border-radius: 28rpx;
-  font-size: 22rpx;
-  color: #8a8e92;
+  background: #eceae5;
 }
 
-.qm-on {
-  background: #157a52;
-  color: #ffffff;
+.mode-switch-text {
+  font-size: 22rpx;
+  color: #157a52;
   font-weight: 600;
 }
 

@@ -295,6 +295,7 @@ export function createAgent(options) {
           title: todo.title,
           note: todo.note,
           place: todo.place,
+          dueAt: todo.dueAt || null,
           mode: opts.mode,
           resolution,
           today

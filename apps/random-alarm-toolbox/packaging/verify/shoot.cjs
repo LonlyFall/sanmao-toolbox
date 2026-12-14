@@ -926,7 +926,7 @@ window.MMBoxNative = {
       rightGap: Math.round(actions.getBoundingClientRect().right - btn.getBoundingClientRect().right),
       // #14：去掉「直接填表单」小字，改为图案式模式切换
       hasFormLink: !!document.querySelector('.form-link'),
-      modeChips: Array.from(document.querySelectorAll('.quick-mode .qm')).map((n) => n.innerText.trim())
+      modeSwitch: (document.querySelector('.mode-switch') || {}).innerText ? document.querySelector('.mode-switch').innerText.trim() : ''
     };
   });
   await page.screenshot({ path: path.join(__dirname, 'todo-quick.png') });

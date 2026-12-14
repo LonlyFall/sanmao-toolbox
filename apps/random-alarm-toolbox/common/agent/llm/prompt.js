@@ -95,10 +95,19 @@ export function buildSystemPrompt({ today, weekday, city, tz = 'Asia/Shanghai' }
     .replace('{{dateTable}}', buildDateTable(today));
 }
 
-export function buildUserMessage({ title, note, mode, resolution, today, place }) {
+export function buildUserMessage({ title, note, mode, resolution, today, place, dueAt }) {
   let text = '待办：' + String(title || '').trim();
   if (note && String(note).trim()) text += '\n补充：' + String(note).trim();
   if (place && String(place).trim()) text += '\n地点：' + String(place).trim();
+  if (dueAt) {
+    const d = new Date(Number(dueAt));
+    if (Number.isFinite(d.getTime())) {
+      const p2 = (n) => String(n).padStart(2, '0');
+      text += '\n提醒时间（已定，按此判断早晚）：'
+        + d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate())
+        + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes());
+    }
+  }
   if (resolution) {
     text += '\n系统已解析（必须原样使用）：';
     text += '\nraw_expression: ' + String(resolution.raw_expression || '(无日期)');
