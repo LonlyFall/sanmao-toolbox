@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 import { fixtureFor } from './fixtures.mjs';
 import { createUserStore } from './user-store.mjs';
 import { chunkText, embedTexts, rankChunks, toBuffer } from './kb.mjs';
+import { createTodoParser, PARSE_PATH, errorEnvelope } from './todo-parse.mjs';
 
 const args = process.argv.slice(2);
 const hasFlag = (f) => args.includes(f);
@@ -72,6 +73,21 @@ const users = createUserStore(path.join(DATA_DIR, 'users.db'));
 // 可选的 embedding 服务（OpenAI 兼容 /v1/embeddings）；不配就走中文二元词检索
 const EMBED_BASE = process.env.EMBED_BASE || '';
 const EMBED_MODEL = process.env.EMBED_MODEL || '';
+
+// #14 一句话待办解析：复用本网关的 /v1/todo/parse。模型地址/名字/超时可用环境变量覆盖；
+// 服务端超时按契约限制在 15–30 秒（默认 20 秒）。解析服务不读词库数据库，只用请求里的快照。
+const PARSE_MODEL_BASE = (process.env.MMBOX_MODEL_BASE || process.env.MODEL_BASE || 'http://127.0.0.1:1234').replace(/\/+$/, '');
+const PARSE_MODEL_NAME = process.env.MMBOX_MODEL_NAME || process.env.MODEL_NAME || 'qwen3.5-9b';
+const PARSE_TIMEOUT_RAW = Number(argOf('--parse-timeout', process.env.MMBOX_PARSE_TIMEOUT_MS || 20000));
+const PARSE_TIMEOUT_MS = Number.isFinite(PARSE_TIMEOUT_RAW)
+  ? Math.min(30000, Math.max(15000, PARSE_TIMEOUT_RAW))
+  : 20000;
+const todoParser = createTodoParser({
+  modelBase: PARSE_MODEL_BASE,
+  modelName: PARSE_MODEL_NAME,
+  modelTimeoutMs: PARSE_TIMEOUT_MS,
+  log: (line) => console.log(line)
+});
 
 // ---------- 时间 ----------
 
@@ -722,6 +738,59 @@ async function handleApi(req, res, url) {
   }
 }
 
+// ---------- #14 POST /v1/todo/parse ----------
+// 契约要求成功响应直接是 schema-v0.1 对象，错误用 {ok:false,error} 且带对应 HTTP 状态，
+// 所以这条路由不走 /api 那套“业务错误一律 200”的约定。
+const PARSE_BODY_LIMIT = 512 * 1024;
+
+function readRawBody(req, limitBytes) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    let done = false;
+    req.on('data', (c) => {
+      if (done) return;
+      total += c.length;
+      if (total > limitBytes) {
+        done = true;
+        reject(Object.assign(new Error('body too large'), { code: 'TOO_LARGE' }));
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => {
+      if (done) return;
+      done = true;
+      resolve(Buffer.concat(chunks).toString('utf8'));
+    });
+    req.on('error', (e) => {
+      if (done) return;
+      done = true;
+      reject(e);
+    });
+  });
+}
+
+async function handleTodoParse(req, res) {
+  let raw;
+  try {
+    raw = await readRawBody(req, PARSE_BODY_LIMIT);
+  } catch (e) {
+    if (e && e.code === 'TOO_LARGE') {
+      return send(res, 413, errorEnvelope('LEXICON_TOO_LARGE', '请求体过大'));
+    }
+    return send(res, 400, errorEnvelope('BAD_REQUEST', '读取请求体失败'));
+  }
+  let input;
+  try {
+    input = JSON.parse(raw || 'null');
+  } catch (e) {
+    return send(res, 400, errorEnvelope('BAD_REQUEST', 'JSON 解析失败'));
+  }
+  const result = await todoParser.parse(input);
+  return send(res, result.status, result.body);
+}
+
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
 
@@ -734,7 +803,19 @@ const server = http.createServer((req, res) => {
       qweather: !!QWEATHER_KEY,
       openMeteo: OPEN_METEO_ON,
       embed: !!EMBED_BASE,
-      today: todayShanghai()
+      today: todayShanghai(),
+      todoParse: true,
+      parseModel: PARSE_MODEL_NAME
+    });
+  }
+
+  if (url.pathname === PARSE_PATH) {
+    if (req.method !== 'POST') {
+      return send(res, 405, errorEnvelope('BAD_REQUEST', '只支持 POST'));
+    }
+    return handleTodoParse(req, res).catch((e) => {
+      console.error('[parse] 未捕获异常', e && e.message);
+      if (!res.headersSent) send(res, 500, errorEnvelope('INTERNAL', '解析服务内部错误'));
     });
   }
 
@@ -782,6 +863,7 @@ server.listen(PORT, HOST, async () => {
     `tool gateway: http://${HOST}:${PORT}  provider=${PROVIDER}  fixture=${USE_FIXTURE}  ` +
     `qweather=${!!QWEATHER_KEY}${QWEATHER_HOST ? '@' + QWEATHER_HOST : ''} openMeteo=${OPEN_METEO_ON} amap=${!!AMAP_KEY}`
   );
+  console.log(`todo parse: ${PARSE_PATH}  model=${PARSE_MODEL_NAME}@${PARSE_MODEL_BASE} timeout=${PARSE_TIMEOUT_MS}ms`);
   if (hasFlag('--selftest')) {
     try {
       await selftest();

@@ -1,7 +1,7 @@
 # 开发手册
 
 > 写给**接手的人或自动化代理**：照这一页就能构建、验证、发版，不依赖聊天记录。
-> 最后更新：2026-12-14，对应 App 1.2.0 / 契约 v1.8.0（#10 P1 结构化输出；#2 第二批地点词典）。
+> 最后更新：2026-12-14，对应 App 1.2.0 / 契约 v1.8.0（#10 P1 结构化输出；#2 第二批地点词典；#14 一句话待办解析联调）。
 
 ---
 
@@ -83,12 +83,14 @@ node test\algorithm.test.mjs      # 随机抽样算法
 node test\auth-store.test.mjs     # 登录态存储与表单校验
 node test\user-api.test.mjs       # 登录全流程（临时网关，端口 7803）
 node test\lexicon.test.mjs        # 地点词典客户端联调 56 项（临时网关，端口 7805）
-node test\date-resolver.test.mjs  # 日期归一 32 条 + 边界，期望 PASS 44
+node test\date-resolver.test.mjs  # 日期归一 32 条 + 边界，期望 PASS 47
 node test\advice.test.mjs         # 结构化校验/降级/渲染，期望 PASS 29
+node test\todo-parse.test.mjs     # #14 解析客户端 36 项（假网关，不依赖模型）
 
 cd %MMBOX_HOME%
 node tools\times.test.mjs         # 时刻兜底 12 项，期望 "PASS 12  FAIL 0"
 node tools\lexicon-api.test.mjs   # 地点词典服务端 60 项（临时网关，端口 7804）
+node tools\todo-parse.test.mjs    # #14 解析服务 85 项（临时网关 7807 + mock 模型）
 ```
 
 ### 3.4 工具网关
@@ -133,6 +135,59 @@ node tools\contract-test.mjs --base http://127.0.0.1:1234 --model qwen3.5-9b `
 退出码：`0` 通过 / `1` 不通过 / `2` 执行异常。
 
 **验收流程见 `docs/EXPERIMENT.md`**。P0 已完成 r32–r34；P1 的 20 条硬门禁与 32 条日期专项都已各跑 3 轮，报告在 `docs/reports/`。改动提示词、schema 或 resolver 后必须重跑，不沿用旧结论。
+
+### 3.6 一句话待办解析（#14 联调）
+
+契约冻结在 `C:\Users\user\OpenBot\Shared\sanmao-issue14-prep\contract-v0.1.md`，成功响应严格对齐 `schema-v0.1.json`（仓库副本：`tools/schemas/todo-parse-v0.1.json`，测试会核对两者一致）。
+
+**端点**：`POST http://<电脑地址>:7801/v1/todo/parse`，由工具网关直接提供。成功是 schema 对象；失败是 `{ok:false,error:{code,message,retryable,details?}}`，HTTP 状态按契约 §8.2。服务端只读请求里的词库快照，不读 `data/users.db`。
+
+启动（默认模型 `qwen3.5-9b@127.0.0.1:1234`，可覆盖）：
+
+```powershell
+node tools\tool-gateway.mjs --port 7801
+# 或：
+$env:MMBOX_MODEL_BASE='http://127.0.0.1:1234'
+$env:MMBOX_MODEL_NAME='qwen3.5-9b'
+$env:MMBOX_PARSE_TIMEOUT_MS='20000'   # 契约限制 15–30 秒
+node tools\tool-gateway.mjs --port 7801
+```
+
+`GET /health` 返回 `todoParse:true` 和 `parseModel`，可确认新路由已加载。
+
+A 组（无词典）请求：
+
+```powershell
+curl.exe -s -X POST http://127.0.0.1:7801/v1/todo/parse `
+  -H "Content-Type: application/json" `
+  -d "{\"schema_version\":\"todo-parse-v0.1\",\"request_id\":\"req-a-001\",\"input_text\":\"明天上午9点去图书馆还书\",\"reference_now\":\"2026-12-14T12:00:00+08:00\",\"timezone\":\"Asia/Shanghai\",\"lexicon\":null}"
+```
+
+B 组只改 `lexicon`，例如：
+
+```json
+{"version":"lex-2026-12-14-01","source":"user","updated_at":"2026-12-14T10:00:00+08:00","entries":[{"id":"lx_42","term":"42栋","meaning":"计算机学院楼","type":"place","tags":["campus"],"version":3}]}
+```
+
+同一句 `明天上午去42栋拿快递`：A 组地点 `42栋/user_text`，B 组地点 `计算机学院楼/lexicon`。
+
+实现要点：
+
+- 时间与相对日期由 `tools/todo-parse-time.mjs` 按 `reference_now` 确定性计算（含周末/下周/过两天/3点或5点/今天已过时刻等歧义），模型只负责事项/地点与输出结构；
+- `overall_action` 按契约 §7.2 由字段状态推出；clarify 恰好一个问题（地点/事项/多意图也放 `time.clarification_question`），reject 规范化为空字段；
+- 提醒语从 item 末尾清洗，提醒方式不进 schema；
+- 模型调用 `temperature=0`、关闭思考、`response_format:json_schema`；只对超时/连不上/未就绪/格式错误重试一次；
+- `prompt 版本`：`todo-parse-prompt-v0.1`（在 `tools/todo-parse.mjs`）。
+
+真模型冒烟（12 条 A/B 关键用例，输出报告）：
+
+```powershell
+node tools\todo-parse-smoke.mjs --base http://127.0.0.1:7801 --out docs\reports\todo-parse-smoke.md
+```
+
+2026-12-14 联调结果：12/12 通过，报告见 `docs/reports/todo-parse-smoke.md`。模型bot 的 #14 正式三轮评测仍按模型任务单执行，不沿用本次冒烟结论。
+
+App 端入口在 `pages/todo/edit.vue`：新建时默认「一句话」，识别后按 create 预填表单（一次确认保存）、clarify 只展示一个问题且不建单、reject 不建单、失败/超时退回表单并保留原话；编辑已有待办仍直接进表单，小组件 `todo-edit` 路由不变。
 
 ---
 
@@ -193,6 +248,10 @@ node tools\contract-test.mjs --base http://127.0.0.1:1234 --model qwen3.5-9b `
 | 词典页离线 / 超时 | 局域网网关不可达，显示的是上次同步缓存 | 写入不会被假装成功；按提示检查网关地址或重试，恢复后「刷新」即可 |
 | 登录提示“连不上工具网关” | 网关地址为空、服务没启动或不在同一网络 | 点提示旁的「去连接设置」，先做连通性自检 |
 | 手机连不上模型 | 电脑 IP 变了（校园网 DHCP）或防火墙拦截 | 设置页先做「连通性自检」；长期方案用 Tailscale `100.x` 地址，别用 `10.x` 直连 |
+| 一句话解析提示「模型服务连不上」 | 网关可访问但 LM Studio 没启动，或 `MMBOX_MODEL_BASE` 指错 | 检查 1234 的 `/v1/models`；网关启动日志会打印 `model=...@...` |
+| 一句话解析提示「模型还没加载好」 | 模型正在加载或模型名不一致 | 等加载完成；核对 `MMBOX_MODEL_NAME` 与 `/v1/models` 的 id |
+| 一句话解析总退回手动表单 | 模型返回格式不合 schema，重试后仍失败（`MODEL_BAD_OUTPUT`） | 看网关日志的 `format_error=`；确认提示词/模型未被改动，必要时按 `tools/todo-parse.test.mjs` 的 mock 链路排查 |
+| 一句话解析提示词库错误 | 请求快照超过 500 条/64KB、term 重复或 time_alias 含义不合法 | 到「地点词典」修正；`LEXICON_*` 错误不会重试，不会建单 |
 | `EADDRINUSE` | 端口被占 | 换端口：mock 用 `--port 18081`，网关用 `--port 7802` |
 | `syntax-check` 报 `.tmp` 文件错 | 临时编译缓存过期 | 删 `apps/random-alarm-toolbox/.tmp` 再跑 |
 | 契约报告"明细红、汇总绿" | 汇总口径与单条判定不同源 | 已修（#7），汇总一律由 `verdict` 统计 |
@@ -224,3 +283,6 @@ node tools\contract-test.mjs --base http://127.0.0.1:1234 --model qwen3.5-9b `
 
 P1 验收结果（2026-12-14）：20 条硬门禁 3 轮全绿（漏查/幻觉/参数/格式 0 问题），32 条日期专项（v0.1.1）3 轮映射与语义 100%；室内“今晚=次日”由日期锚点 + 日期校验兜住。报告见 `docs/reports/contract-gate-p1-r1-r3.md` 与 `docs/reports/date-gate-p1-r1-r3.md`。
 剩余不确定项见 issue #10「困境」与 #9（定性表述）。
+
+#14 沿用同一条路线：相对日期由 `tools/todo-parse-time.mjs` 按 `reference_now` 计算，词库只读请求里的快照，模型只负责事项/地点与结构化输出；不要把日期算术或词库查询重新交给模型。
+

@@ -1,4 +1,4 @@
-// UI smoke test for the H5 build: renders pages with a mocked native bridge
+﻿// UI smoke test for the H5 build: renders pages with a mocked native bridge
 // and asserts that no clock time leaks into the plan display.
 const path = require('path');
 const http = require('http');
@@ -74,6 +74,7 @@ window.MMBoxNative = {
   let lexSeq = 0;
   let lexEntries = [];
   let injectConflict = false;
+  const parseCalls = [];
   const lexVersion = () => 'lex-2026-12-14-' + String(lexRev).padStart(2, '0');
   const lexSnap = () => ({
     version: lexVersion(),
@@ -92,6 +93,82 @@ window.MMBoxNative = {
     if (req.method === 'OPTIONS') {
       res.writeHead(204);
       res.end();
+      return;
+    }
+    if (req.method === 'POST' && req.url.split('?')[0] === '/v1/todo/parse') {
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        let body = {};
+        try {
+          body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+        } catch (e) {
+          body = {};
+        }
+        const input = String(body.input_text || '');
+        parseCalls.push({
+          input_text: input,
+          reference_now: body.reference_now,
+          timezone: body.timezone,
+          schema_version: body.schema_version,
+          lexicon_version: body.lexicon ? body.lexicon.version : null,
+          lexicon_terms: body.lexicon && body.lexicon.entries ? body.lexicon.entries.map((e) => e.term) : []
+        });
+        const base = {
+          schema_version: 'todo-parse-v0.1',
+          input_text: input,
+          timezone: 'Asia/Shanghai',
+          reference_now: body.reference_now || '2026-12-14T12:00:00+08:00'
+        };
+        const timeOk = {
+          status: 'ok', expression: '明天上午9点', date: '2026-12-15', time_start: '09:00', time_end: null,
+          is_relative: true, need_clarification: false, clarification_question: null
+        };
+        const timeAmbiguous = {
+          status: 'ambiguous', expression: '明天上午', date: '2026-12-15', time_start: null, time_end: null,
+          is_relative: true, need_clarification: true, clarification_question: '上午几点出发？'
+        };
+        if (input.indexOf('失败') >= 0) {
+          res.writeHead(502, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: { code: 'MODEL_BAD_OUTPUT', message: '模型重试后仍没有返回合法结果', retryable: false } }));
+          return;
+        }
+        if (input.indexOf('😀') >= 0) {
+          jsonOut(res, Object.assign(base, {
+            parse: {
+              item: { value: null, status: 'unrecognized', evidence: null },
+              time: { status: 'missing', expression: null, date: null, time_start: null, time_end: null, is_relative: false, need_clarification: false, clarification_question: null },
+              location: { value: null, status: 'missing', source: 'unknown', evidence: null },
+              overall_action: 'reject', confidence: 0, notes: 'not_a_todo'
+            }
+          }));
+          return;
+        }
+        if (input.indexOf('42栋') >= 0) {
+          const hit = body.lexicon && body.lexicon.entries
+            ? body.lexicon.entries.find((e) => e.term === '42栋')
+            : null;
+          jsonOut(res, Object.assign(base, {
+            parse: {
+              item: { value: '拿快递', status: 'ok', evidence: '拿快递' },
+              time: timeAmbiguous,
+              location: hit
+                ? { value: hit.meaning, status: 'ok', source: 'lexicon', evidence: '42栋' }
+                : { value: '42栋', status: 'ok', source: 'user_text', evidence: '42栋' },
+              overall_action: 'clarify', confidence: 0.9, notes: null
+            }
+          }));
+          return;
+        }
+        jsonOut(res, Object.assign(base, {
+          parse: {
+            item: { value: '去图书馆还书', status: 'ok', evidence: '去图书馆还书' },
+            time: timeOk,
+            location: { value: '图书馆', status: 'ok', source: 'user_text', evidence: '图书馆' },
+            overall_action: 'create', confidence: 0.95, notes: null
+          }
+        }));
+      });
       return;
     }
     if (req.url.indexOf('/api/me') === 0) {
@@ -448,6 +525,145 @@ window.MMBoxNative = {
     afterDuplicateCancel: lexFinalText.indexOf('共 2 条') >= 0 && lexFinalText.indexOf('lex-2026-12-14-06') >= 0
   };
 
+  // ---------- 一句话建待办（#14）：create / clarify / reject / 失败降级 ----------
+  const quickBody = () => page.evaluate(() => document.body.innerText.replace(/\s+/g, ' '));
+  const setQuickText = async (value) => {
+    await page.evaluate((val) => {
+      const el = document.querySelector('.body textarea') || document.querySelector('.quick-input textarea');
+      if (!el) return;
+      const pageProto = window.HTMLTextAreaElement && el.tagName === 'TEXTAREA'
+        ? window.HTMLTextAreaElement.prototype
+        : window.HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(pageProto, 'value').set;
+      setter.call(el, val);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    }, value);
+    await nap(200);
+  };
+  const quickInputs = () => page.evaluate(() => Array.from(document.querySelectorAll('.body input')).map((el) => el.value));
+  const todosNow = () => page.evaluate(() => {
+    try {
+      return JSON.parse(localStorage.getItem('mmbox_todos_v1') || '[]');
+    } catch (e) {
+      return [];
+    }
+  });
+  const clickParse = async () => {
+    await page.evaluate(() => {
+      const btn = document.querySelector('.parse-btn');
+      if (btn) btn.click();
+    });
+    await nap(900);
+  };
+  const clickSave = async () => {
+    await page.evaluate(() => {
+      const el = document.querySelector('.top-side.right');
+      if (el) el.click();
+    });
+    await nap(900);
+  };
+
+  const todoBefore = await todosNow();
+
+  // 1) create：一句话识别 → 预填表单 → 一次保存
+  await page.evaluate(() => { location.hash = '#/pages/todo/edit'; });
+  await page.reload({ waitUntil: 'networkidle0' });
+  await nap(900);
+  const quickEntryText = await quickBody();
+  await page.screenshot({ path: path.join(__dirname, 'todo-quick.png') });
+  await setQuickText('明天上午9点去图书馆还书');
+  await clickParse();
+  const quickPrefillText = await quickBody();
+  const quickPrefillInputs = await quickInputs();
+  const todoAfterPrefill = await todosNow();
+  await page.screenshot({ path: path.join(__dirname, 'todo-quick-prefill.png') });
+  await clickSave();
+  const todoAfterSave = await todosNow();
+  const countAfterCreate = todoAfterSave.length;
+  const saved = todoAfterSave[0] || {};
+  let savedDue = '';
+  if (saved.dueAt) {
+    const dd = new Date(saved.dueAt);
+    savedDue = dd.getFullYear() + '-' + String(dd.getMonth() + 1).padStart(2, '0') + '-' + String(dd.getDate()).padStart(2, '0') +
+      ' ' + String(dd.getHours()).padStart(2, '0') + ':' + String(dd.getMinutes()).padStart(2, '0');
+  }
+
+  // 2) clarify：只问一个槽位，未确认不建单；切到表单能看到已识别字段
+  await page.evaluate(() => { location.hash = '#/pages/todo/edit'; });
+  await page.reload({ waitUntil: 'networkidle0' });
+  await nap(900);
+  await setQuickText('明天上午去42栋拿快递');
+  await clickParse();
+  const quickClarifyText = await quickBody();
+  const todoAfterClarify = await todosNow();
+  await page.screenshot({ path: path.join(__dirname, 'todo-quick-clarify.png') });
+  await clickContaining('.form-link', '直接填表单');
+  await nap(500);
+  const quickClarifyInputs = await quickInputs();
+  const quickClarifyFormText = await quickBody();
+
+  // 3) reject：不建单、保留原文
+  await page.evaluate(() => { location.hash = '#/pages/todo/edit'; });
+  await page.reload({ waitUntil: 'networkidle0' });
+  await nap(900);
+  await setQuickText('😀😀');
+  await clickParse();
+  const quickRejectText = await quickBody();
+  const todoAfterReject = await todosNow();
+  await page.screenshot({ path: path.join(__dirname, 'todo-quick-reject.png') });
+
+  // 4) 解析失败：退回手填表单，原文保留，不预填猜测字段
+  await page.evaluate(() => { location.hash = '#/pages/todo/edit'; });
+  await page.reload({ waitUntil: 'networkidle0' });
+  await nap(900);
+  await setQuickText('明天去图书馆还书但模拟失败');
+  await clickParse();
+  const quickFallbackText = await quickBody();
+  const quickFallbackInputs = await quickInputs();
+  const todoAfterFailure = await todosNow();
+  await page.screenshot({ path: path.join(__dirname, 'todo-quick-fallback.png') });
+  await page.evaluate(() => {
+    const tabs = Array.from(document.querySelectorAll('.entry-tab'));
+    const quick = tabs.find((el) => (el.innerText || '').indexOf('一句话') >= 0);
+    if (quick) quick.click();
+  });
+  await nap(400);
+  const rawRetained = await page.evaluate(() => {
+    const el = document.querySelector('.body textarea');
+    return el ? el.value : '';
+  });
+
+  const quickPages = {
+    entryRendered: quickEntryText.indexOf('一句话') >= 0 && quickEntryText.indexOf('识别并预填') >= 0,
+    createPrefilled: quickPrefillText.indexOf('已识别并预填') >= 0 && quickPrefillInputs[0] === '去图书馆还书' &&
+      quickPrefillInputs[1] === '图书馆' && quickPrefillText.indexOf('2026-12-15') >= 0 && quickPrefillText.indexOf('09:00') >= 0,
+    noAutoCreate: todoAfterPrefill.length === todoBefore.length,
+    oneConfirmCreated: todoAfterSave.length === todoBefore.length + 1 && saved.title === '去图书馆还书' &&
+      savedDue === '2026-12-15 09:00' && saved.place === '图书馆' && saved.remind === 'notify',
+    clarifyShown: quickClarifyText.indexOf('上午几点出发？') >= 0 && quickClarifyText.indexOf('需要你补一句') >= 0,
+    clarifyNoCreate: todoAfterClarify.length === countAfterCreate,
+    clarifyPrefilledForm: quickClarifyInputs[0] === '拿快递' && quickClarifyInputs[1] === '计算机学院楼 A 座' &&
+      quickClarifyFormText.indexOf('2026-12-15') >= 0,
+    rejectNoCreate: quickRejectText.indexOf('没听清') >= 0 && todoAfterReject.length === countAfterCreate,
+    fallbackToForm: quickFallbackText.indexOf('这次没解析出来，先手动填一下') >= 0 &&
+      quickFallbackText.indexOf('原话：明天去图书馆还书但模拟失败') >= 0,
+    fallbackNoGuessedFields: quickFallbackInputs.every((v) => !v) && todoAfterFailure.length === countAfterCreate,
+    fallbackInputs: quickFallbackInputs,
+    counts: {
+      before: todoBefore.length,
+      afterPrefill: todoAfterPrefill.length,
+      afterSave: todoAfterSave.length,
+      afterClarify: todoAfterClarify.length,
+      afterReject: todoAfterReject.length,
+      afterFailure: todoAfterFailure.length
+    },
+    rawTextRetained: rawRetained === '明天去图书馆还书但模拟失败',
+    parseCalls: parseCalls.length,
+    refNowOk: parseCalls.every((c) => /\+08:00$/.test(String(c.reference_now || ''))),
+    timezoneOk: parseCalls.every((c) => c.timezone === 'Asia/Shanghai'),
+    lexiconSent: parseCalls.every((c) => !!c.lexicon_version) && parseCalls.some((c) => (c.lexicon_terms || []).indexOf('42栋') >= 0)
+  };
+
   // token 失效：mock 返回 UNAUTHORIZED，App 应清 token 并跳登录页
   meMode = 'unauthorized';
   await page.reload({ waitUntil: 'networkidle0' });
@@ -473,5 +689,16 @@ window.MMBoxNative = {
   await browser.close();
   server.close();
   authServer.close();
-  console.log(JSON.stringify({ homeCard, leaks, authPages, lexPages, errors }, null, 2));
+  // 失败降级用例会故意触发一次 502，浏览器控制台会记一条资源错误，属于预期
+  const expectedErrors = errors.filter((e) => /502 \(Bad Gateway\)/.test(e));
+  const unexpectedErrors = errors.filter((e) => !/502 \(Bad Gateway\)/.test(e));
+  console.log(JSON.stringify({
+    homeCard,
+    leaks,
+    authPages,
+    lexPages,
+    quickPages,
+    errors: unexpectedErrors,
+    expectedErrors
+  }, null, 2));
 })();

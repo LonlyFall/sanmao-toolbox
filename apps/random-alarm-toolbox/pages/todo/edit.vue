@@ -6,11 +6,64 @@
       <view class="top-side" @click="back"><text class="back">‹</text></view>
       <text class="top-title">{{ editId ? '编辑待办' : '新建待办' }}</text>
       <view class="top-side right" @click="save">
-        <text class="save" :class="{ 'save-on': canSave }">保存</text>
+        <text v-if="editId || entryMode === 'form'" class="save" :class="{ 'save-on': canSave }">保存</text>
       </view>
     </view>
 
     <scroll-view scroll-y class="body">
+      <view v-if="!editId" class="entry-tabs">
+        <view class="entry-tab" :class="{ 'entry-tab-on': entryMode === 'quick' }" @click="setEntryMode('quick')">
+          <text>一句话</text>
+        </view>
+        <view class="entry-tab" :class="{ 'entry-tab-on': entryMode === 'form' }" @click="setEntryMode('form')">
+          <text>表单</text>
+        </view>
+      </view>
+
+      <view v-if="!editId && entryMode === 'quick'" class="quick-card">
+        <textarea
+          class="quick-input"
+          v-model="rawText"
+          placeholder="一句话写下要做的事，比如：明天上午9点去图书馆还书"
+          placeholder-class="ph"
+          maxlength="500"
+          auto-height
+          :disabled="parsing"
+        />
+        <view class="quick-meta">
+          <text class="hint">只识别事项、时间和地点；提醒方式沿用表单里的设置。</text>
+          <text class="quick-count">{{ rawLen }}/500</text>
+        </view>
+        <view class="quick-actions">
+          <view class="parse-btn" :class="{ 'parse-btn-off': parsing || !rawText.trim() }" @click="runParse">
+            <text>{{ parsing ? '识别中…' : '识别并预填' }}</text>
+          </view>
+          <view class="form-link" @click="setEntryMode('form')">
+            <text>直接填表单</text>
+          </view>
+        </view>
+        <view v-if="quickNotice" class="quick-notice" :class="{ bad: quickNoticeBad }">
+          <text>{{ quickNotice }}</text>
+        </view>
+        <view v-if="clarifyQuestion" class="clarify-card">
+          <text class="clarify-label">需要你补一句</text>
+          <text class="clarify-q">{{ clarifyQuestion }}</text>
+          <text class="hint">改一下上面这句话，再点一次「识别并预填」；也可以切到表单手动补。</text>
+          <view v-if="draftPreview" class="draft-preview">
+            <text>{{ draftPreview }}</text>
+          </view>
+        </view>
+      </view>
+
+      <view v-if="(editId || entryMode === 'form') && fallbackNotice" class="fallback-banner">
+        <text class="fallback-text">{{ fallbackNotice }}</text>
+        <text v-if="fallbackRaw" class="fallback-raw">原话：{{ fallbackRaw }}</text>
+      </view>
+      <view v-else-if="(editId || entryMode === 'form') && prefillNotice" class="prefill-banner">
+        <text>{{ prefillNotice }}</text>
+      </view>
+
+      <template v-if="editId || entryMode === 'form'">
       <view class="field">
         <text class="label">要做什么</text>
         <input
@@ -18,7 +71,7 @@
           v-model="title"
           placeholder="例如：明天去跑步"
           placeholder-class="ph"
-          :focus="!editId"
+          :focus="!editId && entryMode === 'form'"
           confirm-type="done"
         />
       </view>
@@ -96,6 +149,7 @@
           <text class="hint">{{ mode === 'compact' ? '按条列出，每条不超过 30 字' : '成段叙述，关键词加粗' }}</text>
         </view>
       </view>
+      </template>
 
       <view class="spacer"></view>
     </scroll-view>
@@ -104,6 +158,8 @@
 
 <script>
 import * as store from '../../common/store/todo-store.js';
+import * as lexiconStore from '../../common/store/lexicon-store.js';
+import * as parseApi from '../../common/agent/todo-parse-api.js';
 import { statusBarHeight, toast } from '../../common/ui.js';
 import * as native from '../../common/native/android.js';
 
@@ -137,7 +193,18 @@ export default {
       mode: 'daily',
       today: '',
       remindList: REMIND_LIST,
-      segX: 0
+      segX: 0,
+      entryMode: 'quick',
+      rawText: '',
+      parsing: false,
+      quickNotice: '',
+      quickNoticeBad: false,
+      clarifyQuestion: '',
+      draftPreview: '',
+      prefillNotice: '',
+      fallbackNotice: '',
+      fallbackRaw: '',
+      saving: false
     };
   },
   computed: {
@@ -146,15 +213,20 @@ export default {
     },
     remindHint() {
       return REMIND_HINT[this.remind] || '';
+    },
+    rawLen() {
+      return parseApi.charLen(this.rawText);
     }
   },
   onLoad(query) {
+    store.init();
     const d = new Date();
     this.today = d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate());
 
     const id = query && query.id;
     if (!id) return;
 
+    this.entryMode = 'form';
     const t = store.find(id);
     if (!t) return;
     this.editId = t.id;
@@ -172,6 +244,86 @@ export default {
   methods: {
     back() {
       uni.navigateBack({ delta: 1 });
+    },
+    setEntryMode(mode) {
+      if (mode === 'quick' && this.editId) return;
+      this.entryMode = mode === 'form' ? 'form' : 'quick';
+    },
+    applyDraft(draft) {
+      this.title = draft.title || '';
+      this.dueDate = draft.dueDate || '';
+      this.dueTime = draft.dueTime || '';
+      this.place = draft.place || '';
+    },
+    onParseFailure(res) {
+      const reason = res && res.error ? String(res.error) : parseApi.fallbackText();
+      this.fallbackRaw = this.rawText;
+      this.fallbackNotice = reason.indexOf('这次没解析出来') >= 0
+        ? reason
+        : reason + '。' + parseApi.fallbackText();
+      this.prefillNotice = '';
+      this.quickNotice = '';
+      this.quickNoticeBad = false;
+      this.clarifyQuestion = '';
+      this.draftPreview = '';
+      this.entryMode = 'form';
+    },
+    async runParse() {
+      if (this.parsing) return;
+      const check = parseApi.validateInput(this.rawText);
+      if (!check.ok) {
+        this.quickNotice = check.error;
+        this.quickNoticeBad = true;
+        return;
+      }
+      this.parsing = true;
+      this.quickNotice = '';
+      this.quickNoticeBad = false;
+      this.clarifyQuestion = '';
+      this.draftPreview = '';
+      this.fallbackNotice = '';
+      this.fallbackRaw = '';
+      this.prefillNotice = '';
+
+      let res;
+      try {
+        lexiconStore.bindOwner();
+        const lexicon = lexiconStore.snapshotForParse();
+        res = await parseApi.parseTodo(store.config().gatewayBase, {
+          inputText: this.rawText,
+          lexicon
+        });
+      } catch (e) {
+        res = { ok: false, errorCode: 'INTERNAL', error: parseApi.errorText('INTERNAL') };
+      }
+      this.parsing = false;
+
+      if (!res || !res.ok) {
+        this.onParseFailure(res || {});
+        return;
+      }
+
+      const action = res.data.parse.overall_action;
+      const draft = parseApi.mapParseToDraft(res.data);
+      if (action === 'create') {
+        this.applyDraft(draft);
+        this.entryMode = 'form';
+        this.prefillNotice = draft.recognized.length
+          ? '已识别并预填：' + draft.recognized.join('、') + '。核对或修改后点右上角「保存」。'
+          : '已识别，核对或修改后点右上角「保存」。';
+        if (draft.dueDate && !draft.dueTime) {
+          this.prefillNotice += ' 日期有了但没听到具体时间，补一个时间或用「清除」去掉提醒。';
+        }
+      } else if (action === 'clarify') {
+        this.applyDraft(draft);
+        this.clarifyQuestion = res.data.parse.time.clarification_question || '能再具体说一点吗？';
+        this.draftPreview = draft.recognized.length ? '已识别：' + draft.recognized.join('、') : '';
+      } else {
+        this.quickNotice = '没听清，换句话试试';
+        this.quickNoticeBad = false;
+        this.clarifyQuestion = '';
+        this.draftPreview = '';
+      }
     },
     onDate(e) {
       this.dueDate = e.detail.value;
@@ -209,8 +361,17 @@ export default {
       return ms > Date.now() ? ms : null;
     },
     save() {
+      if (this.saving) return;
+      if (!this.editId && this.entryMode === 'quick') {
+        toast('先识别一句话，或切到表单填写');
+        return;
+      }
       if (!this.canSave) {
         toast('先写一句要做什么');
+        return;
+      }
+      if (this.dueDate && !this.dueTime) {
+        toast('选了日期还要选时间；不想提醒就点「清除」');
         return;
       }
       const dueAt = this.dueAt();
@@ -219,6 +380,7 @@ export default {
         return;
       }
 
+      this.saving = true;
       const payload = {
         title: String(this.title).trim(),
         note: String(this.note || '').trim(),
@@ -459,5 +621,169 @@ export default {
 
 .spacer {
   height: 80rpx;
+}
+
+.entry-tabs {
+  margin-top: 28rpx;
+  display: flex;
+  padding: 6rpx;
+  border-radius: 20rpx;
+  background: #eceae5;
+}
+
+.entry-tab {
+  flex: 1;
+  height: 64rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 16rpx;
+  font-size: 26rpx;
+  color: #8a8e92;
+}
+
+.entry-tab-on {
+  background: #ffffff;
+  color: #157a52;
+  font-weight: 600;
+  box-shadow: 0 2rpx 8rpx rgba(22, 24, 26, 0.06);
+}
+
+.quick-card {
+  margin-top: 24rpx;
+  background: #ffffff;
+  border-radius: 20rpx;
+  padding: 24rpx;
+}
+
+.quick-input {
+  width: 100%;
+  min-height: 160rpx;
+  font-size: 30rpx;
+  color: #16181a;
+  line-height: 1.6;
+  box-sizing: border-box;
+}
+
+.quick-meta {
+  display: flex;
+  align-items: flex-start;
+  margin-top: 8rpx;
+}
+
+.quick-meta .hint {
+  flex: 1;
+  margin-top: 0;
+}
+
+.quick-count {
+  flex-shrink: 0;
+  margin-left: 16rpx;
+  font-size: 22rpx;
+  color: #b0b2b4;
+}
+
+.quick-actions {
+  display: flex;
+  align-items: center;
+  margin-top: 20rpx;
+}
+
+.parse-btn {
+  height: 80rpx;
+  padding: 0 40rpx;
+  border-radius: 40rpx;
+  background: #157a52;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 28rpx;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.parse-btn-off {
+  background: #b9d8ca;
+}
+
+.form-link {
+  margin-left: 24rpx;
+  font-size: 24rpx;
+  color: #8a8e92;
+}
+
+.quick-notice {
+  margin-top: 20rpx;
+  padding: 18rpx 20rpx;
+  border-radius: 14rpx;
+  background: #f3f1ec;
+  font-size: 24rpx;
+  color: #5b5f63;
+  line-height: 1.5;
+}
+
+.quick-notice.bad {
+  background: #fbeeea;
+  color: #a34b33;
+}
+
+.clarify-card {
+  margin-top: 20rpx;
+  padding: 20rpx;
+  border-radius: 16rpx;
+  background: #e8f6ef;
+}
+
+.clarify-label {
+  display: block;
+  font-size: 22rpx;
+  color: #157a52;
+  font-weight: 600;
+}
+
+.clarify-q {
+  display: block;
+  margin-top: 8rpx;
+  font-size: 30rpx;
+  color: #16181a;
+  line-height: 1.5;
+}
+
+.draft-preview {
+  margin-top: 12rpx;
+  font-size: 24rpx;
+  color: #3e6b57;
+}
+
+.fallback-banner {
+  margin-top: 24rpx;
+  padding: 20rpx;
+  border-radius: 16rpx;
+  background: #fbeeea;
+}
+
+.fallback-text {
+  display: block;
+  font-size: 26rpx;
+  color: #a34b33;
+  line-height: 1.5;
+}
+
+.fallback-raw {
+  display: block;
+  margin-top: 10rpx;
+  font-size: 24rpx;
+  color: #7a5a50;
+  line-height: 1.5;
+}
+
+.prefill-banner {
+  margin-top: 24rpx;
+  padding: 18rpx 20rpx;
+  border-radius: 14rpx;
+  background: #e8f6ef;
+  font-size: 24rpx;
+  color: #157a52;
+  line-height: 1.5;
 }
 </style>
