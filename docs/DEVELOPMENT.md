@@ -80,6 +80,8 @@ node shoot.cjs
 cd %MMBOX_HOME%\apps\random-alarm-toolbox
 node test\syntax-check.mjs        # 全部 .js/.vue 语法，期望 "0 syntax errors"
 node test\algorithm.test.mjs      # 随机抽样算法
+node test\auth-store.test.mjs     # 登录态存储与表单校验
+node test\user-api.test.mjs       # 登录全流程（临时网关，端口 7803）
 
 cd %MMBOX_HOME%
 node tools\times.test.mjs         # 时刻兜底 12 项，期望 "PASS 12  FAIL 0"
@@ -95,6 +97,8 @@ node tools\tool-gateway.mjs --port 7801 --fixture    # 固定 fixture，调试�
 健康检查：`GET http://127.0.0.1:7801/health` → `{"ok":true,...,"provider":"qweather"}`。
 
 手机端在「智能待办 → 设置（连接设置）」里可以看到手机当前局域网地址、模型与网关的主机端口，并点「连通性自检」。三类结果分别对应：连不上（地址旧了、端口没开、防火墙）、连上了但没模型（LM Studio 没加载模型或模型名不一致）、超时（不在同一网络、ACL 或地址失效）。换 IP 后按提示改地址，或改用 Tailscale 100.x 固定地址。
+
+同一页的「账号」卡负责登录/注册/退出：登录走工具网关的 `/api/register`、`/api/login`、`/api/me`、`/api/logout`，token 只存在手机本地，密码不落盘。启动时自动用 `/api/me` 校验，服务端明确返回 `UNAUTHORIZED` 才清 token 并引导重新登录；网络不通只标记离线，保留登录态。登录页与注册页在 `pages/auth/`。
 
 ### 3.5 契约验收（打真模型）
 
@@ -161,6 +165,8 @@ node tools\contract-test.mjs --base http://127.0.0.1:1234 --model qwen3.5-9b `
 | 设置页显示“连不上” | 电脑地址旧了、端口没开、服务没启动 | 设置页点「连通性自检」；电脑运行 `ipconfig` 或 `tailscale ip -4` 核对地址；启动 LM Studio 与 tool-gateway |
 | 设置页显示“连上了，但没模型” | LM Studio 没加载模型或模型名不一致 | 在 LM Studio 加载 `qwen3.5-9b`，确认 `/v1/models` 的 id 与设置页一致 |
 | 设置页显示“超时” | 手机和电脑不在同一网络、防火墙或 ACL 拦截 | 先连同一 Wi-Fi；电脑换 IP 后用 Tailscale `100.x` 固定地址；放行 1234 和 7801 |
+| 设置页账号显示“登录已过期” | token 失效（30 天到期或服务端已登出） | 点「登录」重新登录，token 会自动保存 |
+| 登录提示“连不上工具网关” | 网关地址为空、服务没启动或不在同一网络 | 点提示旁的「去连接设置」，先做连通性自检 |
 | 手机连不上模型 | 电脑 IP 变了（校园网 DHCP）或防火墙拦截 | 设置页先做「连通性自检」；长期方案用 Tailscale `100.x` 地址，别用 `10.x` 直连 |
 | `EADDRINUSE` | 端口被占 | 换端口：mock 用 `--port 18081`，网关用 `--port 7802` |
 | `syntax-check` 报 `.tmp` 文件错 | 临时编译缓存过期 | 删 `apps/random-alarm-toolbox/.tmp` 再跑 |

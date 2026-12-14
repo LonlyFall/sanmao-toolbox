@@ -1,6 +1,8 @@
 <script>
 import * as store from './common/store/alarm-store.js';
 import * as todoStore from './common/store/todo-store.js';
+import * as auth from './common/store/auth-store.js';
+import { verify } from './common/agent/auth.js';
 import * as native from './common/native/android.js';
 
 export default {
@@ -10,15 +12,15 @@ export default {
   onLaunch() {
     store.init();
     todoStore.init();
-    // 重装/清理后本地提醒会丢，启动时按存盘重排一遍（幂等）
-    if (native.rescheduleReminders) native.rescheduleReminders();
-    todoStore.init();
+    auth.init();
     // 重装/清理后本地提醒会丢，启动时按存盘重排一遍（幂等）
     if (native.rescheduleReminders) native.rescheduleReminders();
     // 闹钟把应用拉起来时，直接进响铃页
     if (store.state.firing) {
       setTimeout(() => this.gotoRing(), 500);
     }
+    // 本地有 token 时用 /api/me 校验，失效就清掉并引导重新登录
+    this.checkLogin();
   },
   onShow() {
     this.handleRoute();
@@ -35,6 +37,19 @@ export default {
     this.stopTicker();
   },
   methods: {
+    /** 启动时校验本地登录态；只有服务端明确失效才清 token 并去登录页 */
+    async checkLogin() {
+      if (!auth.state.token) return;
+      const r = await verify(todoStore.state.config.gatewayBase);
+      if (r.state !== 'expired') return;
+      setTimeout(() => {
+        const pages = getCurrentPages();
+        const cur = pages.length ? pages[pages.length - 1].route : '';
+        if (cur && cur.indexOf('pages/auth/') === 0) return;
+        uni.showToast({ title: '登录已过期，请重新登录', icon: 'none' });
+        uni.navigateTo({ url: '/pages/auth/login' });
+      }, 600);
+    },
     /** 小组件/提醒通知点进来时，直接落到对应页面 */
     handleRoute() {
       if (!native.consumeRoute) return;

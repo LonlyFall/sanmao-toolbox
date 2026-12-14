@@ -32,7 +32,7 @@ if (typeof window !== 'undefined') {
   };
 }
 
-function nativeRequest(method, url, payload, timeoutMs) {
+function nativeRequest(method, url, payload, timeoutMs, headers) {
   return new Promise((resolve, reject) => {
     const id = 'h' + (++seq);
     const timer = setTimeout(() => {
@@ -51,7 +51,8 @@ function nativeRequest(method, url, payload, timeoutMs) {
         url,
         method,
         body: payload === undefined || payload === null ? '' : JSON.stringify(payload),
-        timeout: timeoutMs
+        timeout: timeoutMs,
+        headers: headers || {}
       });
     } catch (e) {
       r = { ok: false, error: String(e && e.message) };
@@ -64,12 +65,12 @@ function nativeRequest(method, url, payload, timeoutMs) {
   });
 }
 
-function uniRequest(method, url, payload, timeoutMs = 60000) {
+function uniRequest(method, url, payload, timeoutMs = 60000, headers) {
   return new Promise((resolve, reject) => {
     uni.request({
       url,
       method,
-      header: { 'Content-Type': 'application/json' },
+      header: Object.assign({ 'Content-Type': 'application/json' }, headers || {}),
       data: payload,
       timeout: timeoutMs,
       success(res) {
@@ -83,23 +84,23 @@ function uniRequest(method, url, payload, timeoutMs = 60000) {
   });
 }
 
-export function requestJSON(method, url, payload, timeoutMs = 60000) {
+export function requestJSON(method, url, payload, timeoutMs = 60000, headers = null) {
   if (typeof native.httpRequest === 'function') {
     try {
       if (native.httpAvailable && native.httpAvailable()) {
-        return nativeRequest(method, url, payload, timeoutMs);
+        return nativeRequest(method, url, payload, timeoutMs, headers);
       }
     } catch (e) {
       /* 落到 uni.request */
     }
   }
-  return uniRequest(method, url, payload, timeoutMs);
+  return uniRequest(method, url, payload, timeoutMs, headers);
 }
 
-export function postJSON(url, payload, timeoutMs = 60000) {
-  return requestJSON('POST', url, payload, timeoutMs);
+export function postJSON(url, payload, timeoutMs = 60000, headers = null) {
+  return requestJSON('POST', url, payload, timeoutMs, headers);
 }
 
-export function getJSON(url, timeoutMs = 8000) {
-  return requestJSON('GET', url, null, timeoutMs);
+export function getJSON(url, timeoutMs = 8000, headers = null) {
+  return requestJSON('GET', url, null, timeoutMs, headers);
 }

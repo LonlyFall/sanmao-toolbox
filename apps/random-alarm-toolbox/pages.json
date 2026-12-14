@@ -41,6 +41,20 @@
       }
     },
     {
+      "path": "pages/auth/login",
+      "style": {
+        "navigationStyle": "custom",
+        "backgroundColor": "#F5F4F1"
+      }
+    },
+    {
+      "path": "pages/auth/register",
+      "style": {
+        "navigationStyle": "custom",
+        "backgroundColor": "#F5F4F1"
+      }
+    },
+    {
       "path": "pages/todo/edit",
       "style": {
         "navigationStyle": "custom",

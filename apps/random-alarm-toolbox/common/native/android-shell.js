@@ -201,7 +201,8 @@ export function httpRequest(opts = {}) {
     url: opts.url || '',
     method: opts.method || 'POST',
     body: opts.body || '',
-    timeout: opts.timeout || 60000
+    timeout: opts.timeout || 60000,
+    headers: opts.headers || {}
   });
   return { ok: !!(r && r.ok !== false), error: (r && r.error) || '' };
 }

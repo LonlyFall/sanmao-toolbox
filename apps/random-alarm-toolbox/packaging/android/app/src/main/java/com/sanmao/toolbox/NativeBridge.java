@@ -131,7 +131,8 @@ public class NativeBridge {
                             p.optString("url", ""),
                             p.optString("method", "POST"),
                             p.optString("body", ""),
-                            p.optInt("timeout", 60000));
+                            p.optInt("timeout", 60000),
+                            p.optJSONObject("headers"));
                     return ok();
                 default:
                     return err("unknown:" + method);
@@ -244,7 +245,7 @@ public class NativeBridge {
      * 走原生是为了绕开 WebView 的 CORS 与明文混载限制（局域网 http）。
      */
     private void httpAsync(final String id, final String url, final String method,
-                           final String body, final int timeoutMs) {
+                           final String body, final int timeoutMs, final JSONObject headers) {
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -259,6 +260,17 @@ public class NativeBridge {
                     conn.setReadTimeout(timeoutMs);
                     conn.setDoInput(true);
                     conn.setRequestProperty("Accept", "application/json");
+                    // 自定义请求头（例如 Authorization: Bearer ...）；后设置的覆盖默认值
+                    if (headers != null) {
+                        java.util.Iterator<String> it = headers.keys();
+                        while (it.hasNext()) {
+                            String name = it.next();
+                            String value = headers.optString(name, "");
+                            if (name != null && !name.isEmpty()) {
+                                conn.setRequestProperty(name, value);
+                            }
+                        }
+                    }
                     if ("POST".equalsIgnoreCase(method)) {
                         conn.setDoOutput(true);
                         conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");

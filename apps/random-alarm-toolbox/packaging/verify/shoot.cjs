@@ -33,6 +33,30 @@ window.MMBoxNative = {
       case 'netinfo': return ok({ addresses: ['192.168.1.23', '100.64.0.10'] });
       case 'perm': return ok({ value: true });
       case 'schedule': return ok({ mode: 'exact-idle' });
+      case 'http': {
+        var o = {};
+        try { o = JSON.parse(payload || '{}'); } catch (e) {}
+        var xhr = new XMLHttpRequest();
+        try { xhr.open(o.method || 'GET', o.url || '', true); } catch (e) {
+          if (window.__mmBoxHttp) window.__mmBoxHttp(o.id, 0, '', String(e));
+          return ok();
+        }
+        xhr.timeout = o.timeout || 60000;
+        var hs = o.headers || {};
+        Object.keys(hs).forEach(function (k) { xhr.setRequestHeader(k, hs[k]); });
+        if (o.body) xhr.setRequestHeader('Content-Type', 'application/json');
+        xhr.onload = function () {
+          if (window.__mmBoxHttp) window.__mmBoxHttp(o.id, xhr.status, xhr.responseText, null);
+        };
+        xhr.onerror = function () {
+          if (window.__mmBoxHttp) window.__mmBoxHttp(o.id, 0, '', 'network error');
+        };
+        xhr.ontimeout = function () {
+          if (window.__mmBoxHttp) window.__mmBoxHttp(o.id, 0, '', 'timeout');
+        };
+        xhr.send(o.body || null);
+        return ok();
+      }
       default: return ok();
     }
   }
@@ -43,6 +67,36 @@ window.MMBoxNative = {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const port = server.address().port;
   const base = 'http://127.0.0.1:' + port + '/index.html';
+
+  // 本地 mock 网关：只实现 /api/me，用来验证启动校验与失效跳转
+  let meMode = 'ok';
+  const authServer = http.createServer((req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    if (req.url.indexOf('/api/me') === 0) {
+      res.setHeader('Content-Type', 'application/json');
+      if (meMode === 'ok') {
+        res.end(JSON.stringify({
+          ok: true,
+          user: { id: 7, phone: '13800001234', username: '回归猫' },
+          aliases: []
+        }));
+      } else {
+        res.end(JSON.stringify({ ok: false, error: { code: 'UNAUTHORIZED', message: '请先登录' } }));
+      }
+      return;
+    }
+    res.writeHead(404, { 'Content-Type': 'application/json' });
+    res.end('{"ok":false}');
+  });
+  await new Promise((r) => authServer.listen(0, '127.0.0.1', r));
+  const authBase = 'http://127.0.0.1:' + authServer.address().port;
 
   const browser = await puppeteer.launch({
     executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe',
@@ -139,13 +193,63 @@ window.MMBoxNative = {
   await new Promise((r) => setTimeout(r, 800));
   await page.screenshot({ path: path.join(__dirname, 'todo-settings.png') });
 
+  // 登录 / 注册页：本地没有 token，只渲染表单，不发起网络请求
+  await page.evaluate(() => { location.hash = '#/pages/auth/login'; });
+  await new Promise((r) => setTimeout(r, 900));
+  await page.screenshot({ path: path.join(__dirname, 'auth-login.png') });
+  const loginText = await page.evaluate(() => document.body.innerText.replace(/\s+/g, ' '));
+
+  await page.evaluate(() => { location.hash = '#/pages/auth/register'; });
+  await new Promise((r) => setTimeout(r, 900));
+  await page.screenshot({ path: path.join(__dirname, 'auth-register.png') });
+  const registerText = await page.evaluate(() => document.body.innerText.replace(/\s+/g, ' '));
+
+  // 已登录态：seed token + 指向本地 mock 网关，启动校验应自动登录
+  await page.evaluate((mockBase) => {
+    localStorage.setItem('mmbox_auth_v1', JSON.stringify({
+      token: 'f'.repeat(64),
+      user: { id: 7, phone: '13800001234', username: '回归猫' },
+      savedAt: Date.now()
+    }));
+    localStorage.setItem('mmbox_agent_cfg_v1', JSON.stringify({
+      modelBase: 'http://192.168.1.10:1234',
+      modelName: 'qwen3.5-9b',
+      gatewayBase: mockBase,
+      city: '广州',
+      mode: 'daily'
+    }));
+  }, authBase);
+  await page.reload({ waitUntil: 'networkidle0' });
+  await new Promise((r) => setTimeout(r, 1200));
+  await page.evaluate(() => { location.hash = '#/pages/todo/settings'; });
+  await new Promise((r) => setTimeout(r, 900));
+  await page.screenshot({ path: path.join(__dirname, 'auth-settings.png') });
+  const authSettingsText = await page.evaluate(() => document.body.innerText.replace(/\s+/g, ' '));
+
+  // token 失效：mock 返回 UNAUTHORIZED，App 应清 token 并跳登录页
+  meMode = 'unauthorized';
+  await page.reload({ waitUntil: 'networkidle0' });
+  await new Promise((r) => setTimeout(r, 1800));
+  const expiredHash = await page.evaluate(() => location.hash);
+  const expiredTokenGone = await page.evaluate(() => !localStorage.getItem('mmbox_auth_v1'));
+
   const leaks = {
     home: (homeCard.match(/\b\d{1,2}:\d{2}\b/g) || []),
     alarm: (alarmText.match(/\b\d{1,2}:\d{2}\b/g) || []),
     permissions: (permText.match(/\b\d{1,2}:\d{2}\b/g) || [])
   };
 
+  const authPages = {
+    loginRendered: loginText.indexOf('登录账号') >= 0 && loginText.indexOf('工具网关') >= 0,
+    registerRendered: registerText.indexOf('注册账号') >= 0 && registerText.indexOf('手机号') >= 0,
+    loggedInSettings: authSettingsText.indexOf('已登录') >= 0 && authSettingsText.indexOf('退出登录') >= 0,
+    expiredCleared: expiredTokenGone,
+    expiredToLogin: expiredHash.indexOf('pages/auth/login') >= 0,
+    expiredHash
+  };
+
   await browser.close();
   server.close();
-  console.log(JSON.stringify({ homeCard, leaks, errors }, null, 2));
+  authServer.close();
+  console.log(JSON.stringify({ homeCard, leaks, authPages, errors }, null, 2));
 })();

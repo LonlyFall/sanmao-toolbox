@@ -25,6 +25,36 @@
 
     <view class="card">
       <view class="field">
+        <text class="label">账号</text>
+        <template v-if="accountUser">
+          <text class="value">{{ accountName }}</text>
+          <text
+            class="hint"
+            :class="{ 'ok-hint': accountStatus === 'active', 'warn-hint': accountStatus === 'expired' || accountStatus === 'offline' }"
+          >{{ accountStatusText }}</text>
+        </template>
+        <template v-else>
+          <text class="value">未登录</text>
+          <text
+            class="hint"
+            :class="{ 'warn-hint': accountStatus === 'expired' }"
+          >{{ accountStatusText || '登录后，地点词库和知识库按账号保存在电脑上。' }}</text>
+        </template>
+      </view>
+      <view class="account-actions">
+        <template v-if="!accountUser">
+          <view class="test-btn" @click="goRegister"><text>注册</text></view>
+          <view class="save-btn" @click="goLogin"><text>登录</text></view>
+        </template>
+        <template v-else>
+          <view class="test-btn" @click="recheck"><text>{{ checking ? '校验中…' : '重新校验' }}</text></view>
+          <view class="save-btn danger" @click="doLogout"><text>退出登录</text></view>
+        </template>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="field">
         <text class="label">模型服务</text>
         <input
           class="input"
@@ -124,6 +154,8 @@
 
 <script>
 import * as store from '../../common/store/todo-store.js';
+import * as auth from '../../common/store/auth-store.js';
+import { verify, signOut } from '../../common/agent/auth.js';
 import { getJSON } from '../../common/agent/http.js';
 import { hostPort, isTailscaleHost, runSelfCheck, statusText } from '../../common/agent/connectivity.js';
 import { netInfo } from '../../common/native/android.js';
@@ -137,7 +169,10 @@ export default {
       testing: false,
       result: null,
       probe: null,
-      local: { ok: false, addresses: [] }
+      local: { ok: false, addresses: [] },
+      accountUser: null,
+      accountStatus: 'anonymous',
+      checking: false
     };
   },
   computed: {
@@ -154,15 +189,89 @@ export default {
     tailscale() {
       return isTailscaleHost(hostPort(this.form.modelBase, 1234).host) ||
         isTailscaleHost(hostPort(this.form.gatewayBase, 7801).host);
+    },
+    accountName() {
+      const u = this.accountUser;
+      if (!u) return '';
+      const phone = this.maskPhone(u.phone);
+      return u.username + (phone ? ' · ' + phone : '');
+    },
+    accountStatusText() {
+      const map = {
+        active: '已登录，token 已保存在本机',
+        saved: '已保存登录，正在校验…',
+        offline: '暂时连不上网关，登录状态已保留，可稍后重新校验',
+        expired: '登录已过期，请重新登录',
+        no_gateway: '还没填网关地址，无法校验登录',
+        anonymous: ''
+      };
+      return map[this.accountStatus] || '';
     }
   },
   onLoad() {
     store.init();
+    auth.init();
     this.form = Object.assign({}, store.state.config);
+    this.syncAccount();
     this.loadLocal();
+  },
+  onShow() {
+    this.syncAccount();
+    this.tryVerify();
   },
   methods: {
     connStatus: statusText,
+    maskPhone(phone) {
+      const p = String(phone || '');
+      if (!/^\d{11}$/.test(p)) return p;
+      return p.slice(0, 3) + '****' + p.slice(-4);
+    },
+    syncAccount() {
+      auth.init();
+      this.accountUser = auth.state.user ? Object.assign({}, auth.state.user) : null;
+      this.accountStatus = auth.state.status;
+    },
+    async tryVerify() {
+      if (!auth.state.token || auth.state.status === 'active') return;
+      this.checking = true;
+      await verify(store.state.config.gatewayBase);
+      this.syncAccount();
+      this.checking = false;
+    },
+    goLogin() {
+      uni.navigateTo({ url: '/pages/auth/login' });
+    },
+    goRegister() {
+      uni.navigateTo({ url: '/pages/auth/register' });
+    },
+    async recheck() {
+      if (this.checking) return;
+      this.checking = true;
+      const r = await verify(store.state.config.gatewayBase);
+      this.syncAccount();
+      this.checking = false;
+      if (r.state === 'active') toast('登录有效');
+      else if (r.state === 'offline') toast('连不上网关，登录状态先保留');
+      else if (r.state === 'no_gateway') toast('先填工具网关地址');
+      else if (r.state === 'expired') toast('登录已过期，请重新登录');
+    },
+    doLogout() {
+      uni.showModal({
+        title: '退出登录',
+        content: '退出后这台手机不再保留登录状态，重新登录后才能继续用账号里的词库。',
+        confirmText: '退出',
+        confirmColor: '#b4522a',
+        success: (res) => {
+          if (!res.confirm) return;
+          this.checking = true;
+          signOut(store.state.config.gatewayBase).then(() => {
+            this.syncAccount();
+            this.checking = false;
+            toast('已退出登录');
+          });
+        }
+      });
+    },
     back() {
       uni.navigateBack({ delta: 1 });
     },
@@ -325,6 +434,16 @@ export default {
   color: #2e7d5b;
 }
 
+.warn-hint {
+  color: #b4522a;
+}
+
+.account-actions {
+  display: flex;
+  margin-top: 18rpx;
+  padding-bottom: 22rpx;
+}
+
 .actions {
   display: flex;
   margin-top: 26rpx;
@@ -354,6 +473,12 @@ export default {
   justify-content: center;
   font-size: 25rpx;
   color: #ffffff;
+}
+
+.save-btn.danger {
+  background: #fff4ec;
+  border: 1rpx solid #f6d9c8;
+  color: #b4522a;
 }
 
 .result {
