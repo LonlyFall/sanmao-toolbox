@@ -86,6 +86,25 @@ public class NativeBridge {
                 case "requestNotification":
                     activity.requestNotificationPermission();
                     return ok();
+                case "remind": {
+                    TodoReminder.schedule(activity, p.optString("id"), p.optLong("at", 0),
+                            p.optString("title"), p.optString("mode", "notify"));
+                    return ok();
+                }
+                case "unremind":
+                    TodoReminder.cancel(activity, p.optString("id"));
+                    return ok();
+                case "reschedule":
+                    TodoReminder.rescheduleAll(activity);
+                    return ok();
+                case "route": {
+                    String r = MainActivity.pendingRoute;
+                    MainActivity.pendingRoute = null;
+                    JSONObject o = new JSONObject();
+                    o.put("ok", true);
+                    o.put("route", r == null ? "" : r);
+                    return o.toString();
+                }
                 case "widget":
                     activity.getSharedPreferences("mmbox_widget", Context.MODE_PRIVATE)
                             .edit()

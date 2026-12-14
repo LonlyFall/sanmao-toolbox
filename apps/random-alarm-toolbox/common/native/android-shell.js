@@ -203,6 +203,35 @@ export function syncWidget(data = {}) {
   return { ok: !!(r && r.ok !== false) };
 }
 
+/** 登记一条待办提醒：mode = notify | sound | alarm */
+export function remind(data = {}) {
+  const r = call('remind', {
+    id: data.id || '',
+    at: data.at || 0,
+    title: data.title || '',
+    mode: data.mode || 'notify'
+  });
+  return { ok: !!(r && r.ok !== false) };
+}
+
+/** 取消一条待办提醒 */
+export function unremind(id) {
+  const r = call('unremind', { id: id || '' });
+  return { ok: !!(r && r.ok !== false) };
+}
+
+/** 重启/重装后把存盘的提醒重新登记一遍 */
+export function rescheduleReminders() {
+  const r = call('reschedule', {});
+  return { ok: !!(r && r.ok !== false) };
+}
+
+/** 取走"通过小组件/通知进来时要跳哪一页"，取一次即清空 */
+export function consumeRoute() {
+  const r = call('route', {});
+  return r && r.route ? String(r.route) : '';
+}
+
 let toneHandler = null;
 
 if (typeof window !== 'undefined') {

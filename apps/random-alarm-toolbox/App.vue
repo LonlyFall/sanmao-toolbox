@@ -1,5 +1,7 @@
 <script>
 import * as store from './common/store/alarm-store.js';
+import * as todoStore from './common/store/todo-store.js';
+import * as native from './common/native/android.js';
 
 export default {
   data() {
@@ -7,12 +9,19 @@ export default {
   },
   onLaunch() {
     store.init();
+    todoStore.init();
+    // 重装/清理后本地提醒会丢，启动时按存盘重排一遍（幂等）
+    if (native.rescheduleReminders) native.rescheduleReminders();
+    todoStore.init();
+    // 重装/清理后本地提醒会丢，启动时按存盘重排一遍（幂等）
+    if (native.rescheduleReminders) native.rescheduleReminders();
     // 闹钟把应用拉起来时，直接进响铃页
     if (store.state.firing) {
       setTimeout(() => this.gotoRing(), 500);
     }
   },
   onShow() {
+    this.handleRoute();
     store.refreshPermissions();
     const fired = store.tick();
     if (fired) {
@@ -26,6 +35,20 @@ export default {
     this.stopTicker();
   },
   methods: {
+    /** 小组件/提醒通知点进来时，直接落到对应页面 */
+    handleRoute() {
+      if (!native.consumeRoute) return;
+      const route = native.consumeRoute();
+      if (route === 'todo-edit') {
+        setTimeout(() => {
+          uni.navigateTo({ url: '/pages/todo/edit' });
+        }, 300);
+      } else if (route === 'todo') {
+        setTimeout(() => {
+          uni.navigateTo({ url: '/pages/todo/index' });
+        }, 300);
+      }
+    },
     startTicker() {
       this.stopTicker();
       // 应用在前台时用 JS 兜底，原生闹钟没权限也不至于完全哑火

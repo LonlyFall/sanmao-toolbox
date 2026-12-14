@@ -49,6 +49,8 @@ public class TodoWidgetProvider extends AppWidgetProvider {
 
         Intent open = new Intent(ctx, MainActivity.class);
         open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        // 点组件直接进新建待办，而不是回到列表
+        open.putExtra("route", "todo-edit");
         PendingIntent pi = PendingIntent.getActivity(
                 ctx, 0, open,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);

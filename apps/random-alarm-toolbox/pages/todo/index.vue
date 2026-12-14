@@ -5,51 +5,14 @@
     <view class="top">
       <view class="top-side" @click="back"><text class="back">‹</text></view>
       <text class="top-title">智能待办</text>
-      <view class="top-side right" @click="goSettings"><text class="gear">设置</text></view>
+      <view class="top-side right">
+        <text class="gear" @click="goSettings">设置</text>
+        <text class="plus" @click="create">+</text>
+      </view>
     </view>
 
     <view v-if="!cfgReady" class="banner" @click="goSettings">
       <text>还没配置模型地址，点这里设置</text>
-    </view>
-
-    <view class="composer">
-      <input
-        class="input"
-        v-model="draft"
-        placeholder="记一件要做的事"
-        placeholder-class="ph"
-        confirm-type="done"
-        @confirm="submit"
-      />
-      <view class="add-btn" :class="{ 'add-on': !!draft.trim() }" @click="submit">
-        <text>添加</text>
-      </view>
-    </view>
-
-    <view class="modes">
-      <view
-        class="seg"
-        :class="{ 'seg-compact': mode === 'compact' }"
-        @touchstart="segStart"
-        @touchend="segEnd"
-      >
-        <view class="seg-thumb"></view>
-        <view
-          class="seg-item"
-          :class="{ 'seg-on': mode === 'daily' }"
-          @click.stop="setMode('daily')"
-        >
-          <text>日常</text>
-        </view>
-        <view
-          class="seg-item"
-          :class="{ 'seg-on': mode === 'compact' }"
-          @click.stop="setMode('compact')"
-        >
-          <text>简洁</text>
-        </view>
-      </view>
-      <text class="modes-hint">{{ mode === 'compact' ? '按条列出' : '成段叙述' }}</text>
     </view>
 
     <view class="list">
@@ -58,8 +21,15 @@
           <view class="check" :class="{ 'check-on': t.status === 'done' }" @click="toggle(t.id)">
             <text v-if="t.status === 'done'" class="check-mark">✓</text>
           </view>
-          <text class="title" :class="{ 'title-done': t.status === 'done' }">{{ t.title }}</text>
+          <text class="title" :class="{ 'title-done': t.status === 'done' }" @click="openEdit(t.id)">{{ t.title }}</text>
           <text class="del" @click="del(t.id)">×</text>
+        </view>
+
+        <view class="meta">
+          <text v-if="t.dueAt" class="meta-item">{{ dueText(t.dueAt) }}</text>
+          <text v-if="t.place" class="meta-item">· {{ t.place }}</text>
+          <text class="tag">{{ t.mode === 'compact' ? '简洁' : '日常' }}</text>
+          <text v-if="t.dueAt" class="meta-item">{{ remindText(t.remind) }}</text>
         </view>
 
         <view v-if="t.suggestion && t.status !== 'done'" class="sug">
@@ -184,6 +154,26 @@ export default {
     this.sync();
   },
   methods: {
+    create() {
+      uni.navigateTo({ url: '/pages/todo/edit' });
+    },
+    openEdit(id) {
+      uni.navigateTo({ url: '/pages/todo/edit?id=' + encodeURIComponent(id) });
+    },
+    dueText(ts) {
+      const d = new Date(Number(ts));
+      const now = new Date();
+      const same = (a, b) =>
+        a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+      const hm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+      if (same(d, now)) return '今天 ' + hm;
+      const tmr = new Date(now.getTime() + 86400000);
+      if (same(d, tmr)) return '明天 ' + hm;
+      return d.getMonth() + 1 + '/' + d.getDate() + ' ' + hm;
+    },
+    remindText(m) {
+      return m === 'alarm' ? '闹钟' : m === 'sound' ? '提示音' : '通知';
+    },
     segStart(e) {
       const t = e.touches && e.touches[0];
       this.segX = t ? t.clientX : 0;
@@ -235,10 +225,20 @@ export default {
       this.generate(todo);
     },
     toggle(id) {
-      store.toggleDone(id);
+      const t = store.toggleDone(id);
+      const todo = t || store.find(id);
+      // 标记完成就撤掉提醒；重新打开则按原时间补登记
+      if (todo) {
+        if (todo.status === 'done') {
+          if (native.unremind) native.unremind(todo.id);
+        } else if (todo.dueAt && native.remind) {
+          native.remind({ id: todo.id, at: todo.dueAt, title: todo.title, mode: todo.remind || 'notify' });
+        }
+      }
       this.sync();
     },
     del(id) {
+      if (native.unremind) native.unremind(id);
       store.remove(id);
       this.sync();
     },
@@ -279,7 +279,10 @@ export default {
         postJSON
       });
 
-      const r = await agent.suggest({ title: todo.title, note: todo.note }, { mode: this.mode });
+      const r = await agent.suggest(
+        { title: todo.title, note: todo.note },
+        { mode: todo.mode === 'compact' ? 'compact' : 'daily' }
+      );
 
       if (r.ok) {
         store.setSuggestion(todo.id, {
@@ -338,6 +341,15 @@ export default {
 .gear {
   font-size: 23rpx;
   color: #8a8e92;
+  margin-right: 22rpx;
+}
+
+.plus {
+  font-size: 40rpx;
+  color: #157a52;
+  line-height: 1;
+  font-weight: 300;
+  padding-left: 6rpx;
 }
 
 .top-title {
@@ -469,6 +481,52 @@ export default {
 .row {
   display: flex;
   align-items: center;
+}
+
+.meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 12rpx;
+  padding-left: 50rpx;
+}
+
+.meta-item {
+  font-size: 21rpx;
+  color: #8a8e92;
+  margin-right: 10rpx;
+}
+
+.tag {
+  font-size: 19rpx;
+  color: #157a52;
+  background: #e8f6ef;
+  border-radius: 8rpx;
+  padding: 2rpx 10rpx;
+  margin-right: 10rpx;
+}
+
+.meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 12rpx;
+  padding-left: 50rpx;
+}
+
+.meta-item {
+  font-size: 21rpx;
+  color: #8a8e92;
+  margin-right: 10rpx;
+}
+
+.tag {
+  font-size: 19rpx;
+  color: #157a52;
+  background: #e8f6ef;
+  border-radius: 8rpx;
+  padding: 2rpx 10rpx;
+  margin-right: 10rpx;
 }
 
 .check {

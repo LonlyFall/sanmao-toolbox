@@ -11,9 +11,16 @@ $ErrorActionPreference = 'Continue'
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
 $H5          = Join-Path $PSScriptRoot 'h5'
 $Android     = Join-Path $PSScriptRoot 'android'
-$Gradle      = 'C:\Android\gradle-8.7\bin\gradle.bat'
-$JavaHome    = 'C:\environment\java\jdk-21'
-$AndroidSdk  = 'C:\Android\sdk'
+# Toolchain moved to A:\env; prefer env vars, fall back to the known layout.
+if ($env:MMBOX_GRADLE) { $Gradle = $env:MMBOX_GRADLE }
+elseif (Test-Path 'A:\env\android-sdk\gradle-8.7\bin\gradle.bat') { $Gradle = 'A:\env\android-sdk\gradle-8.7\bin\gradle.bat' }
+else { $Gradle = 'C:\Android\gradle-8.7\bin\gradle.bat' }
+
+if ($env:JAVA_HOME) { $JavaHome = $env:JAVA_HOME } else { $JavaHome = 'C:\environment\java\jdk-21' }
+
+if ($env:ANDROID_HOME) { $AndroidSdk = $env:ANDROID_HOME }
+elseif (Test-Path 'A:\env\android-sdk\sdk') { $AndroidSdk = 'A:\env\android-sdk\sdk' }
+else { $AndroidSdk = 'C:\Android\sdk' }
 
 if ($ProjectRoot -match '[^\x00-\x7F]') {
     throw "Project path contains non-ASCII characters, AGP will refuse it: $ProjectRoot"

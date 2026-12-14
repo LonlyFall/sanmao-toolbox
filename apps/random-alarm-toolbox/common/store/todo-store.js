@@ -74,12 +74,20 @@ function nextId() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 }
 
-export function add(title, note) {
+const REMIND_MODES = ['notify', 'sound', 'alarm'];
+
+/** add({title, note, dueAt, place, remind, mode}) ；也兼容 add(title, note) */
+export function add(input, note) {
+  const it = typeof input === 'string' ? { title: input, note } : (input || {});
   const now = Date.now();
   const todo = {
     id: nextId(),
-    title: String(title || '').trim(),
-    note: String(note || '').trim(),
+    title: String(it.title || '').trim(),
+    note: String(it.note || '').trim(),
+    dueAt: Number(it.dueAt) > 0 ? Number(it.dueAt) : null,
+    place: String(it.place || '').trim(),
+    remind: REMIND_MODES.indexOf(it.remind) >= 0 ? it.remind : 'notify',
+    mode: it.mode === 'compact' ? 'compact' : 'daily',
     createdAt: now,
     updatedAt: now,
     status: 'open',
@@ -112,6 +120,7 @@ export function toggleDone(id) {
   todo.status = todo.status === 'done' ? 'open' : 'done';
   todo.updatedAt = Date.now();
   write(TODO_KEY, state.todos);
+  return todo;
 }
 
 export function setSuggestion(id, suggestion) {

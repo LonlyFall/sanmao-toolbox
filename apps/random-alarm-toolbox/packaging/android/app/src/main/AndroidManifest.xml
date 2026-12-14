@@ -45,6 +45,10 @@
         </activity>
 
         <receiver
+            android:name=".TodoReminderReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".AlarmReceiver"
             android:exported="false" />
 

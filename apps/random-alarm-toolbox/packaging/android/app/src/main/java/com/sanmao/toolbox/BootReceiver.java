@@ -17,5 +17,7 @@ public class BootReceiver extends BroadcastReceiver {
             boolean secret = AlarmScheduler.prefs(context).getBoolean(AlarmScheduler.KEY_SECRET, true);
             AlarmScheduler.schedule(context, at, 10, secret);
         }
+        // 待办提醒也要重新登记，否则重启后不会再响
+        TodoReminder.rescheduleAll(context);
     }
 }

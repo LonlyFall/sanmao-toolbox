@@ -657,6 +657,24 @@ export function syncWidget() {
   return { ok: false };
 }
 
+/** HBuilderX 运行时没有原生提醒 */
+export function remind() {
+  return { ok: false };
+}
+
+export function unremind() {
+  return { ok: false };
+}
+
+export function rescheduleReminders() {
+  return { ok: false };
+}
+
+export function consumeRoute() {
+  return '';
+}
+
+
 /** HBuilderX 运行时没有文件选择器的等价能力，只能跟随系统闹铃 */
 export function setToneHandler() {}
 

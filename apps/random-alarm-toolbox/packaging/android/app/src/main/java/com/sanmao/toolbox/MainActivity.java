@@ -33,6 +33,9 @@ public class MainActivity extends Activity {
 
     private WebView webView;
 
+    /** 小组件/通知点进来时要跳的页面，等 JS 就绪后取走 */
+    static volatile String pendingRoute = null;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -76,6 +79,8 @@ public class MainActivity extends Activity {
         webView.addJavascriptInterface(new NativeBridge(this, webView), "MMBoxNative");
         setContentView(webView);
 
+        captureRoute(getIntent());
+
         // 到点时直接落到响铃页，不依赖秒级轮询是否赶在页面加载前算出来
         boolean ring = isRingIntent(getIntent());
         long at = getIntent().getLongExtra("at", 0);
@@ -95,6 +100,7 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        captureRoute(intent);
         boolean ring = isRingIntent(intent);
         long at = intent != null ? intent.getLongExtra("at", 0) : 0;
         handleRingIntent(intent);
@@ -149,6 +155,15 @@ public class MainActivity extends Activity {
                                 + org.json.JSONObject.quote(name) + ")", null);
             } catch (Throwable ignored) {
             }
+        }
+    }
+
+    private void captureRoute(Intent intent) {
+        if (intent == null) return;
+        String r = intent.getStringExtra("route");
+        if (r != null && !r.isEmpty()) {
+            pendingRoute = r;
+            intent.removeExtra("route");
         }
     }
 

@@ -53,6 +53,14 @@ export const setToneHandler = (...a) => impl.setToneHandler(...a);
 
 export const syncWidget = (...a) => impl.syncWidget(...a);
 
+export const remind = (...a) => impl.remind(...a);
+
+export const unremind = (...a) => impl.unremind(...a);
+
+export const rescheduleReminders = (...a) => impl.rescheduleReminders(...a);
+
+export const consumeRoute = (...a) => impl.consumeRoute(...a);
+
 export const httpAvailable = (...a) => impl.httpAvailable(...a);
 export const httpRequest = (...a) => impl.httpRequest(...a);
 export const stopRinging = (...a) => impl.stopRinging(...a);

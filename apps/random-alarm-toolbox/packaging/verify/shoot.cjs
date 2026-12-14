@@ -93,6 +93,7 @@ window.MMBoxNative = {
     localStorage.setItem('mmbox_todos_v1', JSON.stringify([
       {
         id: 't1', title: '明天记得去跑步', note: '', createdAt: now, updatedAt: now, status: 'open',
+        dueAt: now + 3 * 3600 * 1000, place: '学校操场', remind: 'alarm', mode: 'daily',
         suggestion: {
           state: 'ok',
           content: '明天广州**中雨**，气温 **11–14℃**，降水概率最高 **92%**。建议**改到室内**或取消跑步；若坚持出门，注意 **18:00** 前后雨势最大。',
@@ -103,6 +104,7 @@ window.MMBoxNative = {
       {
         id: 't2', title: '下午三点开会，准备材料', note: '', createdAt: now - 60000, updatedAt: now - 60000,
         status: 'open',
+        dueAt: now + 70 * 60 * 1000, place: '教学楼 42栋', remind: 'notify', mode: 'compact',
         suggestion: {
           state: 'ok',
           content: '- 今天 **多云**，气温 **14–19℃**，室内开会不受影响。\n- 建议 **14:30** 前把材料打印好，避开 **15:00** 的会议高峰。\n- 会议室空调偏冷，带件**薄外套**。',
@@ -127,6 +129,10 @@ window.MMBoxNative = {
   await page.reload({ waitUntil: 'networkidle0' });
   await new Promise((r) => setTimeout(r, 900));
   await page.screenshot({ path: path.join(__dirname, 'todo.png') });
+
+  await page.evaluate(() => { location.hash = '#/pages/todo/edit'; });
+  await new Promise((r) => setTimeout(r, 900));
+  await page.screenshot({ path: path.join(__dirname, 'todo-edit.png') });
 
   await page.evaluate(() => { location.hash = '#/pages/todo/settings'; });
   await new Promise((r) => setTimeout(r, 800));
