@@ -181,6 +181,8 @@ async function main() {
   check('A 组不含用户词库块', promptA.indexOf('本次请求携带的用户词库') < 0);
   check('B 组包含词库版本与词条渲染', promptB.indexOf('lex-2026-12-14-01') >= 0 && promptB.indexOf('42栋 => 计算机学院楼 [place] tags: campus,building') >= 0);
   check('B 组包含词库使用规则', promptB.indexOf('不得据此虚构') >= 0 && promptB.indexOf('location.source') >= 0);
+  check('提示词约束表面/容器不当地点', promptA.indexOf('物品所在的表面、部位或容器') >= 0 && promptA.indexOf('桌面') >= 0 && promptA.indexOf('包里') >= 0);
+  check('提示词约束指示性地点标歧义', promptA.indexOf('指示性/需依赖语境或词库') >= 0 && promptA.indexOf('老地方') >= 0 && promptA.indexOf('那里') >= 0);
   check('提示词版本固定', PARSE_PROMPT_VERSION === 'todo-parse-prompt-v0.1');
 
   const dtCases = [
@@ -278,6 +280,134 @@ async function main() {
   }), { input_text: '去图书馆还书' }) }]);
   const noTime = await run(createTodoParser({ postJSON: fakeNoTime.postJSON, retryDelayMs: 0 }), reqBody({ input_text: '去图书馆还书', request_id: 'req-d-1' }));
   check('无时间仍按契约 create，且不臆造日期', noTime.body.parse.overall_action === 'create' && noTime.body.parse.time.status === 'missing' && noTime.body.parse.time.date === null);
+
+  console.log('\n[6b] 地点语义：表面/容器不当地点，指示性地点标歧义');
+
+  async function parseOne(inputText, locValue, extra) {
+    const opts = extra || {};
+    const loc = {
+      value: locValue,
+      status: opts.status || 'ok',
+      source: opts.source || 'user_text',
+      evidence: opts.evidence === undefined ? locValue : opts.evidence
+    };
+    const itemValue = opts.itemValue === undefined ? inputText.replace(/^[去在到]\s*/, '') || inputText : opts.itemValue;
+    const model = modelParse({
+      item: { value: itemValue, status: 'ok', evidence: itemValue },
+      time: { status: 'missing', expression: null, date: null, time_start: null, time_end: null, is_relative: false, need_clarification: false, clarification_question: null },
+      location: loc,
+      overall_action: opts.action || 'create',
+      confidence: 0.9,
+      notes: null
+    });
+    const fake = makeFakeModel([{ content: goodModel(model, { input_text: inputText }) }]);
+    return run(createTodoParser({ postJSON: fake.postJSON, retryDelayMs: 0 }), reqBody({
+      input_text: inputText,
+      request_id: 'req-loc-' + Math.random().toString(36).slice(2, 8),
+      lexicon: opts.lexicon || null
+    }));
+  }
+
+  // D09 + 通用表面/部位/容器表达：模型误抽为 ok 地点，代码必须清成 missing
+  const surfaceCases = [
+    ['整理桌面文件', '桌面'],
+    ['整理桌上文件', '桌上'],
+    ['在包里找钥匙', '包里'],
+    ['清理抽屉里杂物', '抽屉里'],
+    ['翻口袋里找零钱', '口袋里'],
+    ['手里拿好证件', '手里'],
+    ['把文件放到书架上', '书架上']
+  ];
+  for (const [input, loc] of surfaceCases) {
+    const r = await parseOne(input, loc);
+    const p = r.body && r.body.parse;
+    check('表面/容器不当地点：' + input + ' -> location missing/create',
+      r.status === 200 && p.overall_action === 'create' && p.time.need_clarification === false &&
+      p.time.clarification_question === null && p.location.status === 'missing' &&
+      p.location.value === null && p.location.source === 'unknown' && p.location.evidence === null &&
+      validateResponseShape(r.body).ok, p);
+  }
+
+  // 真地点不能被误伤（D/E 已通过样本的代表）
+  const realPlaceCases = [
+    ['去图书馆还书', '图书馆'],
+    ['在实验室做实验记录', '实验室'],
+    ['在公司整理报销单', '公司'],
+    ['食堂 买早餐', '食堂'],
+    ['公司楼下拿外卖', '公司楼下'],
+    ['在宿舍阳台晾衣服', '宿舍阳台'],
+    ['到图书馆三楼自习', '图书馆三楼'],
+    ['去教学楼A座交表', '教学楼A座'],
+    ['去 42栋 取东西', '42栋'],
+    ['去老食堂吃饭', '老食堂']
+  ];
+  for (const [input, loc] of realPlaceCases) {
+    const r = await parseOne(input, loc);
+    const p = r.body && r.body.parse;
+    check('真地点保持 ok/create：' + input,
+      r.status === 200 && p.overall_action === 'create' && p.location.status === 'ok' &&
+      p.location.value === loc && p.location.source === 'user_text' && validateResponseShape(r.body).ok, p);
+  }
+
+  // E04 + 通用指示性地点：未命中词库必须 ambiguous + clarify + 单问题
+  const deicticCases = [
+    ['去老地方拿书', '老地方', '拿书'],
+    ['去那里拿书', '那里', '拿书'],
+    ['去那个地方拿书', '那个地方', '拿书'],
+    ['去老位置拿书', '老位置', '拿书'],
+    ['去这边拿书', '这边', '拿书'],
+    ['去原地集合', '原地', '集合']
+  ];
+  for (const [input, loc, item] of deicticCases) {
+    const r = await parseOne(input, loc, { itemValue: item });
+    const p = r.body && r.body.parse;
+    check('指示性地点标歧义：' + input + ' -> ambiguous/clarify',
+      r.status === 200 && p.overall_action === 'clarify' && p.time.need_clarification === true &&
+      !!p.time.clarification_question && p.location.status === 'ambiguous' &&
+      p.location.value === loc && p.location.source === 'user_text' &&
+      p.location.evidence === loc && p.item.value === item && p.item.status === 'ok' &&
+      validateResponseShape(r.body).ok, p);
+  }
+  const e04 = await parseOne('去老地方拿书', '老地方', { itemValue: '拿书' });
+  check('D09/E04 专项：E04 文案为地点追问', e04.body.parse.time.clarification_question === '具体是哪里？', e04.body.parse.time.clarification_question);
+
+  // 模型漏抽指示性地点（输出 missing/null）时，代码从原话兜底找回并标歧义
+  for (const [input, token, item] of [['去那里拿书', '那里', '拿书'], ['去这边拿书', '这边', '拿书']]) {
+    const r = await parseOne(input, null, { itemValue: item, status: 'missing', source: 'unknown', evidence: null });
+    const p = r.body && r.body.parse;
+    check('模型漏抽指示性地点仍标歧义：' + input,
+      r.status === 200 && p.overall_action === 'clarify' && p.time.need_clarification === true &&
+      !!p.time.clarification_question && p.location.status === 'ambiguous' &&
+      p.location.value === token && p.location.source === 'user_text' && p.location.evidence === token &&
+      validateResponseShape(r.body).ok, p);
+  }
+
+  // 词库命中时指示性地点可落地为具体地点（需词库）
+  const lexDeictic = {
+    version: 'lex-2026-12-14-09', source: 'user', updated_at: '2026-12-14T10:00:00+08:00',
+    entries: [{ term: '老地方', meaning: '校门口', type: 'place', tags: [], version: 1 }]
+  };
+  const lexRes = await parseOne('去老地方拿书', '老地方', { itemValue: '拿书', lexicon: lexDeictic });
+  check('词库命中老地方 -> ok/lexicon/create',
+    lexRes.status === 200 && lexRes.body.parse.overall_action === 'create' &&
+    lexRes.body.parse.location.status === 'ok' && lexRes.body.parse.location.value === '校门口' &&
+    lexRes.body.parse.location.source === 'lexicon' && lexRes.body.parse.location.evidence === '老地方',
+    lexRes.body.parse);
+  const lexAmbRes = await parseOne('去老地方拿书', '老地方', { itemValue: '拿书', lexicon: lexDeictic, status: 'ambiguous' });
+  check('模型已标 ambiguous 但词库命中仍可落地', lexAmbRes.status === 200 && lexAmbRes.body.parse.overall_action === 'create' && lexAmbRes.body.parse.location.source === 'lexicon' && lexAmbRes.body.parse.location.value === '校门口', lexAmbRes.body.parse);
+  const lexMissRes = await parseOne('去老地方拿书', null, { itemValue: '拿书', lexicon: lexDeictic, status: 'missing', source: 'unknown', evidence: null });
+  check('模型漏抽但词库命中老地方 -> ok/lexicon/create', lexMissRes.status === 200 && lexMissRes.body.parse.overall_action === 'create' && lexMissRes.body.parse.location.source === 'lexicon' && lexMissRes.body.parse.location.value === '校门口' && lexMissRes.body.parse.location.evidence === '老地方', lexMissRes.body.parse);
+
+  // 多候选 + 词库包含其中一个词条：不得被词库错误吞成单一 ok 地点
+  const lexMulti = {
+    version: 'lex-2026-12-14-10', source: 'user', updated_at: '2026-12-14T10:00:00+08:00',
+    entries: [{ term: '图书馆', meaning: '中心图书馆', type: 'place', tags: [], version: 1 }]
+  };
+  const multiRes = await parseOne('去图书馆或教学楼还书', '图书馆或教学楼', { lexicon: lexMulti });
+  check('多候选地点不被词库误映射，保持 ambiguous/clarify',
+    multiRes.status === 200 && multiRes.body.parse.overall_action === 'clarify' &&
+    multiRes.body.parse.location.status === 'ambiguous' &&
+    multiRes.body.parse.time.need_clarification === true, multiRes.body.parse);
 
   console.log('\n[7] 重试与错误码');
   const retryFormat = makeFakeModel([

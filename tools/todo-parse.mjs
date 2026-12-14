@@ -315,7 +315,7 @@ export function buildSystemPrompt({ referenceNow, timezone, lexicon }) {
   lines.push('- is_relative：出现今天/明天/后天/周X/星期X/礼拜X/今晚/明早/周末等相对词就为 true（即使同时有具体钟点）；只有“2026-12-20”“12月18号”这类绝对日期为 false；没有时间也为 false。');
   lines.push('- 并列候选（如“3点或5点”“周三或周四”“周末”）不猜具体值：status=ambiguous。');
   lines.push('');
-  lines.push('【location】value 是用户原文的地点词；用户没写地点：status=missing，value=null，source="unknown"，evidence=null，不要补全猜测。地点有多个候选（“……或……”）：status=ambiguous，value 保留原短语，source="user_text"，并澄清。绝不要使用 gps_candidate。没写地点不追问，整体仍可 create。');
+  lines.push('【location】value 是用户原文的地点词；地点必须是事情发生或要去的场所/目的地（如图书馆、公司、食堂、宿舍阳台、教学楼A座）。物品所在的表面、部位或容器（如桌面、桌上、包里、口袋里、抽屉里）不是地点：原话出现这类词时，location 仍须 status=missing、value=null、source="unknown"、evidence=null，不要把它抽成地点。用户没写地点：status=missing，value=null，source="unknown"，evidence=null，不要补全猜测。指示性/需依赖语境或词库才能确定的地点表达（如老地方、那里、那个地方、这边、原地）：没有词库命中时 status=ambiguous，value/evidence 保留原词，source="user_text"，overall_action=clarify 并追问具体是哪里，不要臆造具体地点；词库命中时按词库映射为 ok/lexicon。地点有多个候选（“……或……”）：status=ambiguous，value 保留原短语，source="user_text"，并澄清。绝不要使用 gps_candidate。没写地点不追问，整体仍可 create。');
   lines.push('');
   lines.push('【overall_action】');
   lines.push('- create：item=ok，time 是 ok 或 missing，location 是 ok 或 missing。缺时间或缺地点时仍为 create，对应字段保持缺失，不要编造，也不要因为没有时间/地点就改为 clarify。');
@@ -389,18 +389,56 @@ function findTimeAlias(lexicon, inputText) {
   };
 }
 
+const LOCATION_DEICTIC_CORE = '(?:(?:这|那|哪|此|该)(?:个|片|块|处)?(?:地方|位置|地点|地儿|去处)|(?:老|旧|原|原来|原本|原先|上次|之前|先前|常去|经常去|熟悉|同一个?|别的?|别|其它|其他|另一|某个?)(?:个|片|块|处)?(?:地方|位置|地点|地儿|去处)|这里|这儿|这边|这边儿|那里|那儿|那边|那边儿|此处|该处|原地)(?:儿)?';
+const LOCATION_SURFACE_RE = /^(?:桌|桌子|桌面|台面|柜台面|柜子|柜|抽屉|包|书包|背包|口袋|兜|手|电脑|手机|屏幕|键盘|地板|地面|盒子|箱子|袋子|篮子|冰箱|书架|货架|架子)(?:上|上面|里|里面|中|中间|内|内部|表面|面)?$/;
+const LOCATION_DEICTIC_RE = new RegExp('^' + LOCATION_DEICTIC_CORE + '$');
+const LOCATION_DEICTIC_IN_TEXT_RE = new RegExp('(?:^|[去到位在于往从回])\\s*(' + LOCATION_DEICTIC_CORE + ')');
+
+function extractDeicticFromInput(userText) {
+  const m = LOCATION_DEICTIC_IN_TEXT_RE.exec(String(userText || ''));
+  return m ? m[1] : '';
+}
+
+function cleanLocationToken(value) {
+  return String(value === undefined || value === null ? '' : value)
+    .trim()
+    .replace(/^[去到位在于往从]\s*/, '')
+    .replace(/[，。！？!?、；;：:\s]+$/g, '')
+    .trim();
+}
+
+/** 物品所在的表面、部位或容器不是事情发生/要去的场所 */
+export function isSurfaceOnlyLocation(location) {
+  const tokens = [location && location.value, location && location.evidence]
+    .map(cleanLocationToken)
+    .filter(Boolean);
+  if (!tokens.length) return false;
+  return tokens.every((t) => LOCATION_SURFACE_RE.test(t));
+}
+
+/** 指示性/依赖语境或词库才能确定的地点表达 */
+export function isContextDependentLocation(location) {
+  const tokens = [location && location.value, location && location.evidence]
+    .map(cleanLocationToken)
+    .filter(Boolean);
+  if (!tokens.length) return false;
+  return tokens.some((t) => LOCATION_DEICTIC_RE.test(t));
+}
+
 function mapLocationWithLexicon(location, lexicon, inputText) {
   if (!lexicon || !Array.isArray(lexicon.entries) || !lexicon.entries.length) return location;
-  if (location.status !== 'ok') return location;
+  if (location.status !== 'ok' && location.status !== 'ambiguous') return location;
   const candidates = lexicon.entries
     .filter((e) => e.type !== 'time_alias')
     .slice()
     .sort((a, b) => b.term.length - a.term.length);
   for (const e of candidates) {
     const term = e.term;
-    const viaEvidence = location.evidence && location.evidence.indexOf(term) >= 0;
+    const evidenceText = location.evidence ? String(location.evidence).trim() : '';
+    // 多候选（如“图书馆或教学楼”）不能因为包含某个词条就被整体映射掉
+    const viaEvidence = location.status === 'ok' ? !!evidenceText && evidenceText.indexOf(term) >= 0 : evidenceText === term;
     const viaValue = location.value === term;
-    const viaMeaning = location.value === e.meaning && inputText.indexOf(term) >= 0;
+    const viaMeaning = location.status === 'ok' && location.value === e.meaning && inputText.indexOf(term) >= 0;
     if (viaEvidence || viaValue || viaMeaning) {
       return {
         value: e.meaning,
@@ -504,6 +542,47 @@ export function normalizeParse(modelJson, { req }) {
     if (location.source === null) location.source = 'user_text';
   }
 
+  const userText = req.input_text;
+
+  /* ---------- location 语义后处理（模型输出不可靠时由代码兜底） ---------- */
+  // 并列候选 → 歧义
+  if (location.status === 'ok' && /或|还是/.test((location.value || '') + '|' + (location.evidence || ''))) {
+    location.status = 'ambiguous';
+    if (!location.source) location.source = 'user_text';
+  }
+  // 词库先行：命中词库的指示性表达（如“老地方”）按含义落地
+  location = mapLocationWithLexicon(location, req.lexicon, userText);
+  if (location.source !== 'lexicon') {
+    if (location.status !== 'missing' && isSurfaceOnlyLocation(location)) {
+      // 桌面/桌上/包里等只是物品所在表面或部位，不是地点
+      location = { value: null, status: 'missing', source: 'unknown', evidence: null };
+    }
+    if (location.status === 'missing' || location.status === 'unrecognized') {
+      // 模型漏抽了指示性地点（如“去那里拿书”）时，从未命中词库的原话兜底找回
+      const deictic = extractDeicticFromInput(userText);
+      if (deictic) {
+        const provisional = { value: deictic, status: 'ok', source: 'user_text', evidence: deictic };
+        const mapped = mapLocationWithLexicon(provisional, req.lexicon, userText);
+        location = mapped.source === 'lexicon'
+          ? mapped
+          : { value: deictic, status: 'ambiguous', source: 'user_text', evidence: deictic };
+      }
+    } else if ((location.status === 'ok' || location.status === 'ambiguous') && isContextDependentLocation(location)) {
+      // 老地方/那里/那个地方等未命中词库时必须标歧义并澄清
+      const rawValue = location.value || location.evidence || null;
+      if (!rawValue) return { ok: false, reason: 'location_value_required' };
+      location = {
+        value: rawValue,
+        status: 'ambiguous',
+        source: 'user_text',
+        evidence: location.evidence || rawValue
+      };
+    } else if (location.status === 'ambiguous' && !location.value && !location.evidence) {
+      const deictic = extractDeicticFromInput(userText);
+      if (deictic) location = { value: deictic, status: 'ambiguous', source: 'user_text', evidence: deictic };
+    }
+  }
+
   /* ---------- time（代码确定性计算） ---------- */
   const rawTime = p.time;
   if (rawTime.expression !== undefined && rawTime.expression !== null && typeof rawTime.expression !== 'string') {
@@ -512,7 +591,6 @@ export function normalizeParse(modelJson, { req }) {
   if (rawTime.clarification_question !== undefined && rawTime.clarification_question !== null && typeof rawTime.clarification_question !== 'string') {
     return { ok: false, reason: 'bad_time_question' };
   }
-  const userText = req.input_text;
   const det = extractTime(userText, req.ref.date, req.ref.time);
   const alias = findTimeAlias(req.lexicon, userText);
   let aliasExpression = '';
@@ -607,12 +685,6 @@ export function normalizeParse(modelJson, { req }) {
     if (item.evidence) item.evidence = stripReminderTail(item.evidence) || item.evidence;
     if (item.status === 'ok' && !item.value) return { ok: false, reason: 'item_value_required' };
 
-    // 地点含并列候选 → 歧义
-    if (location.status === 'ok' && /或|还是/.test((location.value || '') + '|' + (location.evidence || ''))) {
-      location.status = 'ambiguous';
-      if (!location.source) location.source = 'user_text';
-    }
-    location = mapLocationWithLexicon(location, req.lexicon, userText);
     if (location.status === 'ambiguous') action = 'clarify';
   }
 
