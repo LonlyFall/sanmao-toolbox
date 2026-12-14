@@ -1,0 +1,190 @@
+# 开发手册
+
+> 写给**接手的人或自动化代理**：照这一页就能构建、验证、发版，不依赖聊天记录。
+> 最后更新：2026-12-14，对应 App 1.2.0 / 契约 v1.7.2。
+
+---
+
+## 一、项目是什么
+
+一个 Android 工具集 App（uni-app + 原生壳），两个模块：
+
+| 模块 | 说明 | 目录 |
+| --- | --- | --- |
+| 随机闹钟 | 在时间窗内随机挑一个时刻响铃 | `pages/alarm/`、`common/store/alarm-store.js` |
+| 智能待办 | 待办 + 本地大模型生成可执行建议（可调天气工具） | `pages/todo/`、`common/agent/` |
+
+模型跑在本机（LM Studio，`qwen3.5-9b`），天气走本地工具网关（和风 / Open-Meteo）。
+
+```
+sanmao-toolbox/
+├── apps/random-alarm-toolbox/      App 源码（uni-app）
+│   ├── common/agent/               提示词、客户端循环、时刻兜底
+│   ├── common/store/               本地存储（无后端）
+│   ├── common/native/              原生桥（shell=App 内，plus=HBuilderX）
+│   ├── pages/                      页面
+│   ├── packaging/                  H5 工程 + Android 工程 + 构建脚本 + 截图验证
+│   └── test/                       语法与算法自测
+├── tools/                          契约验收脚手架、网关、mock 服务
+├── docs/reports/                   验收报告（每轮一份）
+├── contract.md                     契约：提示词、工具 schema、判定标准
+└── docs/EXPERIMENT.md              当前一轮模型侧实验要求
+```
+
+---
+
+## 二、环境
+
+工具链**不在项目里**，必须从环境变量或固定路径取。本机现状：
+
+| 依赖 | 路径 / 变量 | 备注 |
+| --- | --- | --- |
+| Node | ≥ 22 | 构建与测试全靠它 |
+| JDK | `%JAVA_HOME%` → `A:\env\toolchain\java\jdk-21` | Gradle 需要 17+ |
+| Android SDK | `%ANDROID_HOME%` → `A:\env\android-sdk\sdk` | |
+| Gradle | `A:\env\android-sdk\gradle-8.7\bin\gradle.bat` | 可用 `%MMBOX_GRADLE%` 覆盖 |
+
+`packaging/build-apk.ps1` 的解析顺序：`MMBOX_GRADLE` → `A:\env\...` → `C:\Android\...`，
+JDK/SDK 同理走 `JAVA_HOME` / `ANDROID_HOME`。**工具链换位置只改环境变量，不用改脚本。**
+
+> 历史坑：脚本里曾写死 `C:\Android\...`，工具链搬到 `A:\env` 后直接构建失败。现已改成环境变量优先。
+
+---
+
+## 三、常用命令
+
+### 3.1 构建 APK（最常用）
+
+```powershell
+powershell -ExecutionPolicy Bypass -File %MMBOX_HOME%\apps\random-alarm-toolbox\packaging\build-apk.ps1
+```
+
+产物：`apps/random-alarm-toolbox/dist/MMBox-<versionName>-debug.apk`（约 230 KB）。
+
+四步：同步源码 → `npm install`（仅首次）→ `npx uni build` → `gradle assembleDebug`。
+失败时抛异常并保留日志在 `%TEMP%\mmbox-gradle.log`。**脚本必须以输出 `BUILD SUCCESSFUL` 为准，退出码 0 但无标记也算失败。**
+
+### 3.2 界面截图（不需要手机）
+
+```powershell
+cd %MMBOX_HOME%\apps\random-alarm-toolbox\packaging\verify
+node shoot.cjs
+```
+
+用 puppeteer-core 起本地静态服务渲染 H5，输出 `todo.png` / `todo-edit.png` / `home-on.png` 等，并打印 `errors`。
+前置：先跑过一次 3.1（需要 `h5/dist`）。
+
+### 3.3 自测（秒级，不依赖模型）
+
+```powershell
+cd %MMBOX_HOME%\apps\random-alarm-toolbox
+node test\syntax-check.mjs        # 全部 .js/.vue 语法，期望 "0 syntax errors"
+node test\algorithm.test.mjs      # 随机抽样算法
+
+cd %MMBOX_HOME%
+node tools\times.test.mjs         # 时刻兜底 12 项，期望 "PASS 12  FAIL 0"
+```
+
+### 3.4 工具网关
+
+```powershell
+node tools\tool-gateway.mjs --port 7801              # 真实数据（需 key，见 tools/env.local）
+node tools\tool-gateway.mjs --port 7801 --fixture    # 固定 fixture，调试用
+```
+
+健康检查：`GET http://127.0.0.1:7801/health` → `{"ok":true,...,"provider":"qweather"}`。
+
+### 3.5 契约验收（打真模型）
+
+```powershell
+node tools\contract-test.mjs --base http://127.0.0.1:1234 --model qwen3.5-9b `
+  --out docs\reports\contract-qwen-rNN.md
+```
+
+参数：`--base` 模型地址、`--model` 模型名、`--prompt <副本>` 测未合并的提示词、`--timeout` 单条超时。
+退出码：`0` 通过 / `1` 不通过 / `2` 执行异常。
+
+**验收流程见 `docs/EXPERIMENT.md`**，每轮编号顺延（当前已用到 r31，下一轮 r32–r34）。
+
+---
+
+## 四、发版要改的 5 个地方
+
+版本号散落在多处，漏一处就会出现"关于页显示旧版本"：
+
+| 文件 | 字段 |
+| --- | --- |
+| `packaging/android/app/build.gradle` | `versionCode`（+1）、`versionName` |
+| `manifest.json` | `versionName`、`versionCode` |
+| `pages/index/index.vue` | `getVersion() || 'x.y.z'` 里的兜底串 |
+| `package.json`（仓库根） | `version`（仓库契约版本，和 App 版本不是一回事） |
+| `CHANGELOG.md` | 新增段落 |
+
+---
+
+## 五、约定与禁忌
+
+**必须遵守**
+
+1. **`.ps1` 只写 ASCII**。PowerShell 5.1 按 GBK 解码无 BOM 文件，中文注释会吞掉下一行——曾经因此把窗口宽度参数吃掉。
+2. **不要并发跑契约验收**。两个进程抢 GPU，p50 会翻倍，指标作废。串行跑。
+3. **模型服务只开一个实例**（`1234`）。网关也只有一个 `7801`。
+4. **临时文件放工作区**（`<repo>/.workbuddy/tmp/` 或 `%TEMP%`），不要写到桌面。
+5. **`model-side/` 已 gitignore**，里面是课程资料（pptx/docx），不要提交。
+
+**端口表**
+
+| 端口 | 用途 |
+| --- | --- |
+| 1234 | LM Studio（模型） |
+| 1235 | TCP 转发（手机直连模型时用，见 `tools/tcp-forward.mjs`） |
+| 7801 | 工具网关 |
+| 18080 | mock 模型（无模型时自测） |
+
+**Git**
+
+- 仓库只保留 `main`，提交信息用 `feat/fix/test/docs/chore` 前缀。
+- 机器人会自动提交 README，推送被拒时先 `git pull` 再推，不要强推。
+- 提交前跑 3.3 的自测，0 错误再提交。
+
+---
+
+## 六、常见故障
+
+| 症状 | 原因 | 处理 |
+| --- | --- | --- |
+| `Gradle not found` | 工具链换位置 | 设 `MMBOX_GRADLE` / `JAVA_HOME` / `ANDROID_HOME` |
+| `local.properties` 指向旧 SDK | 搬家后未重建 | 删掉后重跑构建脚本，会自动按 `ANDROID_HOME` 生成 |
+| 模型返回空内容、耗时暴涨 | 思考模式被重置 | 客户端已固定 `reasoning_effort: "none"`；若仍出现，查 LM Studio 是否加载了别的模型 |
+| 手机连不上模型 | 电脑 IP 变了（校园网 DHCP） | 用 Tailscale 固定地址，别用 `10.x` 直连 |
+| `EADDRINUSE` | 端口被占 | 换端口：mock 用 `--port 18081`，网关用 `--port 7802` |
+| `syntax-check` 报 `.tmp` 文件错 | 临时编译缓存过期 | 删 `apps/random-alarm-toolbox/.tmp` 再跑 |
+| 契约报告"明细红、汇总绿" | 汇总口径与单条判定不同源 | 已修（#7），汇总一律由 `verdict` 统计 |
+
+---
+
+## 七、给自动化代理的接入建议
+
+- **幂等**：3.1、3.2、3.3 均可重复执行，不依赖前一次状态（除首次 `npm install`）。
+- **判据用退出码**：构建抛异常、`syntax-check` 打印 `0 syntax errors`、`times.test` 退出码非 0 即失败、`contract-test` 退出码 0/1/2。
+- **串行**：构建与验收不要并行；验收三条腿（三轮）也必须串行。
+- **超时**：构建 ~30–60 s（首次含 npm install 约 2 min）；截图 ~20 s；契约验收单轮约 90 s。
+- **失败重试一次即可**：多数问题是端口占用或模型未就绪，第二次多半成功；连续两次失败请贴日志，不要循环重试。
+- **产物路径固定**：APK 在 `dist/MMBox-<ver>-debug.apk`，报告在 `docs/reports/contract-qwen-r<NN>.md`。
+
+---
+
+## 八、模型侧现状（避免重复劳动）
+
+**不要再用"加一条禁令"的办法改提示词。** 已用三轮数据证明无效：
+
+| 改动类型 | 结果 |
+| --- | --- |
+| 否定式禁令（"不许写 X"） | 模型换个说法继续写 |
+| 改数据形状（给 `time_slots` 白名单） | 兜底次数 5/60 → 0/60，一次成功 |
+| 补语义边界 | 有效但不稳，容易引出新问题 |
+
+当前结论：**产品层可用（兜底 + 无数据拦截），模型层已通过三轮验收**（r29–r31 漏查 0%、兜底 0 次）。
+剩余不确定项见 issue #10「困境」与 #9（定性表述）。
+
+路线建议（issue #10 第四节）：A 把"该不该查"前置到代码 → C 扩用例到 100+ → B 结构化输出。

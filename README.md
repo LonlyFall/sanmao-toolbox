@@ -142,6 +142,7 @@ CHANGELOG.md                版本更新记录
 
 ## 相关文档
 
+- [开发手册（构建 / 测试 / 发版）](docs/DEVELOPMENT.md)
 - [应用开发与 Android 权限说明](apps/random-alarm-toolbox/README.md)
 - [工具脚手架使用说明](tools/README.md)
 - [智能待办接入契约](contract.md)
