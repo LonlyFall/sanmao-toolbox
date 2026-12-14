@@ -35,8 +35,21 @@
           <text class="quick-count">{{ rawLen }}/500</text>
         </view>
         <view class="quick-actions">
-          <view class="form-link" @click="setEntryMode('form')">
-            <text>直接填表单</text>
+          <view class="quick-mode">
+            <view
+              class="qm"
+              :class="{ 'qm-on': mode === 'daily' }"
+              @click="mode = 'daily'"
+            >
+              <text>日常</text>
+            </view>
+            <view
+              class="qm"
+              :class="{ 'qm-on': mode === 'compact' }"
+              @click="mode = 'compact'"
+            >
+              <text>简洁</text>
+            </view>
           </view>
           <view class="parse-btn" :class="{ 'parse-btn-off': parsing || !rawText.trim() }" @click="runParse">
             <text>{{ parsing ? '识别中…' : '识别并创建' }}</text>
@@ -706,6 +719,32 @@ export default {
   margin-top: 12rpx;
   display: block;
   line-height: 1.5;
+}
+
+.quick-mode {
+  display: flex;
+  align-items: center;
+  height: 64rpx;
+  padding: 4rpx;
+  border-radius: 32rpx;
+  background: #eceae5;
+}
+
+.qm {
+  height: 56rpx;
+  padding: 0 22rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 28rpx;
+  font-size: 22rpx;
+  color: #8a8e92;
+}
+
+.qm-on {
+  background: #157a52;
+  color: #ffffff;
+  font-weight: 600;
 }
 
 .chips {

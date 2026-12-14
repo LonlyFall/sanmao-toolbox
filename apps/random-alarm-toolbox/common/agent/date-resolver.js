@@ -12,7 +12,8 @@
 const WEEK_CN = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 const WEEK_MAP = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 日: 0, 天: 0 };
 const DAYPART = '(凌晨|清晨|早上|上午|中午|午后|下午|傍晚|晚上|夜里)';
-const CLOCK = '(?:\\s*(\\d{1,2})点(半)?(?:\\s*(\\d{1,2})分)?)?';
+const NUM_SRC = '(?:\\d{1,2}|[一二两三四五六七八九十]{1,3})';
+const CLOCK = '(?:\\s*(' + NUM_SRC + ')\\s*点(半)?(?:\\s*(' + NUM_SRC + ')\\s*分)?)?';
 const TZ_OFFSET_MS = 8 * 3600 * 1000;
 
 export function addDays(iso, n) {
@@ -31,6 +32,20 @@ function safeToday(today) {
     : new Date(Date.now() + TZ_OFFSET_MS).toISOString().slice(0, 10);
 }
 
+const CN_NUM = { 零: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+
+/** 中文数字 → 阿拉伯数字：八、十、十一、二十、二十三；非数字返回 NaN */
+export function cn2num(v) {
+  const s = String(v === null || v === undefined ? '' : v).replace(/\s/g, '');
+  if (!s) return NaN;
+  if (/^\d+$/.test(s)) return Number(s);
+  if (s === '十') return 10;
+  const m = /^([一二两三四五六七八九])?十([一二三四五六七八九])?$/.exec(s);
+  if (m) return (m[1] ? CN_NUM[m[1]] : 1) * 10 + (m[2] ? CN_NUM[m[2]] : 0);
+  if (s.length === 1 && CN_NUM[s] !== undefined) return CN_NUM[s];
+  return NaN;
+}
+
 function pad(n) {
   return String(n).padStart(2, '0');
 }
@@ -38,11 +53,14 @@ function pad(n) {
 function daypartPeriod(daypart, hour, half, minute) {
   const word = String(daypart || '');
   if (hour !== undefined && hour !== null && hour !== '') {
-    let h = Number(hour);
+    let h = cn2num(hour);
+    if (!Number.isFinite(h)) return '';
     if (/下午|傍晚|晚上|夜里/.test(word) && h < 12) h += 12;
     if (/凌晨/.test(word) && h === 12) h = 0;
+    if (/中午/.test(word) && h < 6) h += 12;
     if (h < 0 || h >= 24) return '';
-    const mm = half === '半' ? 30 : (minute ? Number(minute) : 0);
+    const mmRaw = half === '半' ? 30 : (minute ? cn2num(minute) : 0);
+    const mm = Number.isFinite(mmRaw) ? mmRaw : 0;
     if (mm < 0 || mm >= 60) return '';
     return pad(h) + ':' + pad(mm);
   }
@@ -91,11 +109,33 @@ function weekendCandidates(today, prefix) {
 }
 
 /**
+ * 日期词和时间词常被逗号隔开（"明天要早起，早八"）。
+ * 在日期词之后继续找一次时段，避免整条落成 unspecified。
+ */
+function laterPeriod(text, fromIndex) {
+  const rest = String(text || '').slice(Math.max(0, fromIndex | 0));
+  let mm = new RegExp(DAYPART + CLOCK).exec(rest);
+  if (mm) {
+    const p = daypartPeriod(mm[1], mm[2], mm[3], mm[4]);
+    if (p) return p;
+  }
+  mm = new RegExp('(' + NUM_SRC + ')\\s*点(半)?(?:\\s*(' + NUM_SRC + ')\\s*分)?').exec(rest);
+  if (mm) {
+    const p = daypartPeriod('', mm[1], mm[2], mm[3]);
+    if (p) return p;
+  }
+  return '';
+}
+
+/**
  * 从一句话里抽日期表达（导出供测试/报告用）。
  * @returns {{raw:string, date:string, period:string, ambiguous:boolean, candidates:string[], isRelative:boolean, kind:string}|null}
  */
 export function extractExpression(text, today) {
-  const s = String(text || '');
+  const s = String(text || '')
+    // 口语「早八」＝早上八点；「早八点」已被正常规则覆盖，这里只补不带「点」的写法
+    .replace(/(^|[^\u4e00-\u9fa5])早\s*([一二两三四五六七八九十]|\d{1,2})(?![\s]*[点分])/g, '$1早上$2点')
+    .replace(/早\s*([一二两三四五六七八九十])(?=[，,。；;\s]|$)/g, '早上$1点');
   const base = safeToday(today);
 
   let m = /(\d{4}-\d{2}-\d{2})(?:[ T](\d{1,2}):(\d{2}))?/.exec(s);
@@ -135,10 +175,11 @@ export function extractExpression(text, today) {
 
   m = new RegExp('(后天)' + DAYPART + '?' + CLOCK).exec(s);
   if (m) {
+    const early = daypartPeriod(m[2], m[3], m[4], m[5]);
     return {
       raw: m[0].trim(),
       date: addDays(base, 2),
-      period: daypartPeriod(m[2], m[3], m[4], m[5]),
+      period: early || laterPeriod(s, m.index + m[1].length),
       ambiguous: false,
       candidates: [],
       isRelative: true,
@@ -149,10 +190,11 @@ export function extractExpression(text, today) {
   m = new RegExp('(明天|明儿|明日|明早|明晚)' + DAYPART + '?' + CLOCK).exec(s);
   if (m) {
     const implied = m[1] === '明早' ? '早上' : m[1] === '明晚' ? '晚上' : '';
+    const early = daypartPeriod(m[2] || implied, m[3], m[4], m[5]);
     return {
       raw: m[0].trim(),
       date: addDays(base, 1),
-      period: daypartPeriod(m[2] || implied, m[3], m[4], m[5]),
+      period: early || laterPeriod(s, m.index + m[1].length),
       ambiguous: false,
       candidates: [],
       isRelative: true,

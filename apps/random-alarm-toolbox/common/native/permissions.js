@@ -49,6 +49,12 @@ export function snapshot() {
   const battery = android.isIgnoringBattery();
   const fullScreen = android.canUseFullScreenIntent();
   const autoStart = readAutoStartConfirmed();
+  let loc = { any: false, fine: false };
+  try {
+    loc = android.locationPermission() || loc;
+  } catch (e) {
+    loc = { any: false, fine: false };
+  }
 
   const items = [
     {
@@ -77,6 +83,15 @@ export function snapshot() {
       level: 'required',
       action: '去设置',
       canRequest: false
+    },
+    {
+      id: 'location',
+      title: '定位权限',
+      desc: '一句话建待办时把当前位置作为地点候选；不给也能手填',
+      status: loc.any ? 'granted' : 'denied',
+      level: 'recommended',
+      action: '去开启',
+      canRequest: true
     },
     {
       id: 'autostart',

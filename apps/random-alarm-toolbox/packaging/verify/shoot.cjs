@@ -537,6 +537,15 @@ window.MMBoxNative = {
 
   await page.evaluate(() => { location.hash = '#/pages/todo/edit'; });
   await new Promise((r) => setTimeout(r, 900));
+  await page.screenshot({ path: path.join(__dirname, 'todo-edit-quick.png') });
+
+  await page.evaluate(() => {
+    const tabs = Array.from(document.querySelectorAll('.entry-tab'));
+    const form = tabs.find((t) => t.textContent.includes('表单'));
+    if (form) form.click();
+  });
+  await new Promise((r) => setTimeout(r, 700));
+  await new Promise((r) => setTimeout(r, 900));
   await page.screenshot({ path: path.join(__dirname, 'todo-edit.png') });
 
   await page.evaluate(() => { location.hash = '#/pages/todo/settings'; });
@@ -915,7 +924,9 @@ window.MMBoxNative = {
       found: true,
       btnText: btn.innerText.trim(),
       rightGap: Math.round(actions.getBoundingClientRect().right - btn.getBoundingClientRect().right),
-      formLinkLeftOfBtn: document.querySelector('.form-link').getBoundingClientRect().right <= btn.getBoundingClientRect().left + 1
+      // #14：去掉「直接填表单」小字，改为图案式模式切换
+      hasFormLink: !!document.querySelector('.form-link'),
+      modeChips: Array.from(document.querySelectorAll('.quick-mode .qm')).map((n) => n.innerText.trim())
     };
   });
   await page.screenshot({ path: path.join(__dirname, 'todo-quick.png') });

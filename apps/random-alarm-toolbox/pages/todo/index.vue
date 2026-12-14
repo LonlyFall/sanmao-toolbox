@@ -54,6 +54,7 @@
             <view class="sug-foot">
               <text class="sug-meta">{{ traceText(t.suggestion) }}</text>
               <text v-if="t.suggestion.state === 'stale'" class="stale">待办已修改</text>
+              <text class="regen" @click="regenerate(t)">换一条</text>
               <text class="tag">{{ modeTag(t) }}</text>
             </view>
           </view>
@@ -617,6 +618,13 @@ export default {
 .sug-foot-end .tag,
 .sug-wait .tag {
   margin-left: 0;
+}
+
+.regen {
+  margin-left: auto;
+  margin-right: 12rpx;
+  font-size: 21rpx;
+  color: #157a52;
 }
 
 .sug-meta {
