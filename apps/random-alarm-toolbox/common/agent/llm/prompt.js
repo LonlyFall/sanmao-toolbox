@@ -20,7 +20,7 @@
  * 起因：v1.6.1 用否定式措辞连试三轮，#11「明天早上跑 5 公里」三轮都要靠客户端兜底。
  */
 
-export const PROMPT_VERSION = '1.8.1';
+export const PROMPT_VERSION = '1.8.2';
 
 const WEEK_SHORT = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 
@@ -95,7 +95,7 @@ export function buildSystemPrompt({ today, weekday, city, tz = 'Asia/Shanghai' }
     .replace('{{dateTable}}', buildDateTable(today));
 }
 
-export function buildUserMessage({ title, note, mode, resolution, today, place, dueAt }) {
+export function buildUserMessage({ title, note, mode, resolution, today, place, dueAt, classify }) {
   let text = '待办：' + String(title || '').trim();
   if (note && String(note).trim()) text += '\n补充：' + String(note).trim();
   if (place && String(place).trim()) text += '\n地点：' + String(place).trim();
@@ -115,6 +115,12 @@ export function buildUserMessage({ title, note, mode, resolution, today, place, 
     text += '\nresolved_period: ' + String(resolution.resolved_period || 'unspecified');
     text += '\nambiguous: ' + (resolution.ambiguous ? 'true' : 'false');
     text += '\ntoday: ' + String(today || resolution.today || '');
+  }
+  if (classify) {
+    text += '\n出行分类（系统按关键词判定，不得改判）：' + String(classify)
+      + (classify === 'outdoor'
+        ? '（需要出门，先查天气再给建议；不要因为出现"学习/开会"等词就当成室内）'
+        : classify === 'indoor' ? '（室内为主，当天概况够用）' : '');
   }
   text += '\n格式：' + (mode === 'compact' ? '简洁' : '日常');
   return text;

@@ -27,6 +27,25 @@ for (const c of CASES) {
   }
 }
 
+// #14 反馈回归：出门学习被判成室内
+const OUTING = [
+  ['出门学习', 'outdoor'],
+  ['明天出门学习', 'outdoor'],
+  ['去图书馆学习', 'outdoor'],
+  ['去自习室学习', 'outdoor'],
+  ['明天去食堂吃饭', 'outdoor'],
+  ['去电影院看电影', 'outdoor'],
+  // 没说要出门的，仍按室内处理
+  ['在家学习', 'indoor'],
+  ['在家背单词', 'indoor'],
+  ['在看电影', 'indoor'],
+  ['去睡觉', 'indoor']
+];
+for (const [t, want] of OUTING) {
+  const r = run(t);
+  check(`出门判定：${t} → ${want}`, r.mode === want, r.mode);
+}
+
 const hourly = run('明天早上跑 5 公里');
 check('早上跑步需要 hourly', hourly.need === 'hourly', hourly);
 const daily = run('周六去广州塔拍照');

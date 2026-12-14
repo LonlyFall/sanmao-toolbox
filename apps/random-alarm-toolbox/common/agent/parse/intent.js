@@ -14,6 +14,21 @@ const OUTDOOR_RE = new RegExp(
   ].join('|')
 );
 
+// 「去／到 + 地点」说明要出门，天气会影响路上（带伞、穿衣）；
+// 但单纯的「看电影」不算，只有「去电影院」才算出走。
+const PLACE = [
+  '图书馆', '自习室', '教室', '食堂', '饭堂', '超市', '商场', '菜市场', '市场',
+  '医院', '银行', '邮局', '车站', '机场', '驿站', '快递点', '便利店', '药店',
+  '健身房', '操场', '体育馆', '打印店', '书店', '教室楼', '教学楼', '办公室',
+  '电影院', '剧场', '音乐厅', '咖啡厅', '咖啡馆', '餐厅', '饭馆', '景点', '景区', '展会',
+  '学校', '公司', '单位', '宿舍楼下'
+].join('|');
+
+const OUTING_RE = new RegExp(
+  '(?:出门|出去|外出|户外|露天)' +
+  '|(?:去|到|前往|赴|赶去|跑去)[^，。；！？]{0,6}(?:' + PLACE + ')'
+);
+
 const INDOOR_RE = new RegExp(
   [
     '开会', '会议', '打电话', '电话', '写代码', '编程', '写报告', '报告',
@@ -101,11 +116,13 @@ export function classifyTodo({ title, note, city, today } = {}) {
   const baseToday = safeToday(today);
   const cityInfo = normalizeCity(city);
 
+  const goingOut = OUTING_RE.test(text);
   const outdoor = OUTDOOR_RE.test(text);
   const indoor = INDOOR_RE.test(text);
 
   let mode = 'unknown';
-  if (outdoor) mode = 'outdoor';
+  // 出门这件事优先于「学习/看书」这类室内动作词
+  if (outdoor || goingOut) mode = 'outdoor';
   else if (indoor) mode = 'indoor';
 
   const need = mode === 'outdoor' && HOURLY_RE.test(text) ? 'hourly' : 'daily';

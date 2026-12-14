@@ -230,6 +230,9 @@ const msgWithDue = buildUserMessage({ title: '早上八点吃肠粉', dueAt: DUE
 check('用户消息带提醒时间', /提醒时间（已定/.test(msgWithDue) && /08:00/.test(msgWithDue), msgWithDue);
 check('提醒时间落在正确的日子', /2026-12-15 08:00/.test(msgWithDue), msgWithDue);
 check('没设时间时不出现该行', !/提醒时间（已定/.test(buildUserMessage({ title: '吃肠粉' })));
+const msgClass = buildUserMessage({ title: '去图书馆学习', classify: 'outdoor' });
+check('室内/户外交给模型', /出行分类（系统按关键词判定，不得改判）：outdoor/.test(msgClass), msgClass);
+check('没分类时不出现该行', !/出行分类/.test(buildUserMessage({ title: '吃肠粉' })));
 
 console.log('');
 console.log(`PASS ${pass}   FAIL ${fail}`);
