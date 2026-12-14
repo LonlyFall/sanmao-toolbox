@@ -399,6 +399,83 @@ function extractDeicticFromInput(userText) {
   return m ? m[1] : '';
 }
 
+// 常见公共场所词表，用于识别明显同音/形近错别字（只改错字，不把普通物品词当地点）
+const COMMON_PLACE_TERMS = [
+  '图书馆', '实验室', '打印店', '教学楼', '办公楼', '宿舍楼', '实验楼', '实训楼', '行政楼', '综合楼',
+  '火车站', '汽车站', '地铁站', '公交站', '高铁站', '飞机场', '体育馆', '游泳馆', '博物馆', '展览馆', '美术馆', '科技馆', '文化馆',
+  '电影院', '卫生院', '派出所', '便利店', '理发店', '洗衣店', '咖啡厅', '阅览室', '自习室', '会议室', '办公室', '停车场', '加油站', '充电站', '快递站', '菜市场', '小吃街', '步行街',
+  '校医院', '医院', '学校', '食堂', '超市', '药店', '银行', '车站', '机场', '公园', '商场', '邮局', '书店', '教室', '宿舍', '操场', '厕所', '餐厅'
+];
+const TYPO_CONFUSION_GROUPS = [
+  '馆管官棺舘', '院完园圆', '厂场畅', '站战栈', '店电殿', '厅听汀', '楼搂', '室市窒',
+  '局居菊', '校效笑', '堂常棠', '巿市', '行航杭', '舍社设', '厕侧测'
+];
+const TYPO_GROUPS_BY_CHAR = new Map();
+for (const group of TYPO_CONFUSION_GROUPS) {
+  for (const ch of group) {
+    if (!TYPO_GROUPS_BY_CHAR.has(ch)) TYPO_GROUPS_BY_CHAR.set(ch, []);
+    TYPO_GROUPS_BY_CHAR.get(ch).push(group);
+  }
+}
+function isConfusableChar(a, b) {
+  if (a === b) return false;
+  const ga = TYPO_GROUPS_BY_CHAR.get(a);
+  const gb = TYPO_GROUPS_BY_CHAR.get(b);
+  if (!ga || !gb) return false;
+  return ga.some((g) => gb.indexOf(g) >= 0);
+}
+
+/** 在文本中找“常用公共场所 + 单个同音/形近错字”，返回规范词与原文错字片段 */
+export function findTypoPlace(text, opts) {
+  const s = String(text === undefined || text === null ? '' : text);
+  if (!s) return null;
+  const requireLocative = !!(opts && opts.requireLocative);
+  const candidates = [];
+  for (const canonical of COMMON_PLACE_TERMS) {
+    const len = canonical.length;
+    if (s.length < len) continue;
+    for (let i = 0; i + len <= s.length; i += 1) {
+      const sub = s.slice(i, i + len);
+      if (sub === canonical) continue;
+      let diffIndex = -1;
+      let diffs = 0;
+      for (let j = 0; j < len; j += 1) {
+        if (sub[j] !== canonical[j]) {
+          diffs += 1;
+          diffIndex = j;
+          if (diffs > 1) break;
+        }
+      }
+      if (diffs !== 1) continue;
+      if (!isConfusableChar(canonical[diffIndex], sub[diffIndex])) continue;
+      // “图书管理员”是人物称谓，不是地点
+      if (canonical === '图书馆' && s[i + len] === '理') continue;
+      if (requireLocative) {
+        let p = i - 1;
+        while (p >= 0 && /\s/.test(s[p])) p -= 1;
+        if (p >= 0 && !/[去到位在于往从回至]/.test(s[p])) continue;
+      }
+      candidates.push({ value: canonical, evidence: sub, index: i });
+    }
+  }
+  if (!candidates.length) return null;
+  candidates.sort((a, b) => a.index - b.index || b.evidence.length - a.evidence.length);
+  return candidates[0];
+}
+
+/** 把 token 内命中的明显错别字地点替换成规范名；无命中返回 null */
+function correctPlaceTyposInText(text) {
+  let s = String(text === undefined || text === null ? '' : text);
+  let changed = false;
+  for (let n = 0; n < 5; n += 1) {
+    const hit = findTypoPlace(s, { requireLocative: false });
+    if (!hit) break;
+    s = s.slice(0, hit.index) + hit.value + s.slice(hit.index + hit.evidence.length);
+    changed = true;
+  }
+  return changed ? s : null;
+}
+
 function cleanLocationToken(value) {
   return String(value === undefined || value === null ? '' : value)
     .trim()
@@ -440,11 +517,14 @@ function mapLocationWithLexicon(location, lexicon, inputText) {
     const viaValue = location.value === term;
     const viaMeaning = location.status === 'ok' && location.value === e.meaning && inputText.indexOf(term) >= 0;
     if (viaEvidence || viaValue || viaMeaning) {
+      const mappedEvidence = location.evidence && location.evidence.indexOf(term) >= 0
+        ? term
+        : (location.evidence || term);
       return {
         value: e.meaning,
         status: 'ok',
         source: 'lexicon',
-        evidence: term
+        evidence: mappedEvidence
       };
     }
   }
@@ -557,29 +637,50 @@ export function normalizeParse(modelJson, { req }) {
       // 桌面/桌上/包里等只是物品所在表面或部位，不是地点
       location = { value: null, status: 'missing', source: 'unknown', evidence: null };
     }
-    if (location.status === 'missing' || location.status === 'unrecognized') {
-      // 模型漏抽了指示性地点（如“去那里拿书”）时，从未命中词库的原话兜底找回
-      const deictic = extractDeicticFromInput(userText);
-      if (deictic) {
-        const provisional = { value: deictic, status: 'ok', source: 'user_text', evidence: deictic };
-        const mapped = mapLocationWithLexicon(provisional, req.lexicon, userText);
-        location = mapped.source === 'lexicon'
-          ? mapped
-          : { value: deictic, status: 'ambiguous', source: 'user_text', evidence: deictic };
+    // 模型已抽出地点但写成明显同音/形近错别字时，value 用规范名、evidence 保留原文
+    if ((location.status === 'ok' || location.status === 'ambiguous') && location.value) {
+      const fixedValue = correctPlaceTyposInText(location.value);
+      if (fixedValue && fixedValue !== location.value) {
+        const originalValue = location.value;
+        location.value = fixedValue;
+        if (!location.evidence) location.evidence = originalValue;
+        if (location.status === 'ok') location.source = 'user_text';
+        const remapped = mapLocationWithLexicon(location, req.lexicon, userText);
+        if (remapped.source === 'lexicon') location = remapped;
       }
-    } else if ((location.status === 'ok' || location.status === 'ambiguous') && isContextDependentLocation(location)) {
-      // 老地方/那里/那个地方等未命中词库时必须标歧义并澄清
-      const rawValue = location.value || location.evidence || null;
-      if (!rawValue) return { ok: false, reason: 'location_value_required' };
-      location = {
-        value: rawValue,
-        status: 'ambiguous',
-        source: 'user_text',
-        evidence: location.evidence || rawValue
-      };
-    } else if (location.status === 'ambiguous' && !location.value && !location.evidence) {
-      const deictic = extractDeicticFromInput(userText);
-      if (deictic) location = { value: deictic, status: 'ambiguous', source: 'user_text', evidence: deictic };
+    }
+    if (location.source !== 'lexicon') {
+      if (location.status === 'missing' || location.status === 'unrecognized') {
+        // 模型漏抽了指示性地点（如“去那里拿书”）或错别字地点（如“图书管”）时，从原话兜底找回
+        const deictic = extractDeicticFromInput(userText);
+        if (deictic) {
+          const provisional = { value: deictic, status: 'ok', source: 'user_text', evidence: deictic };
+          const mapped = mapLocationWithLexicon(provisional, req.lexicon, userText);
+          location = mapped.source === 'lexicon'
+            ? mapped
+            : { value: deictic, status: 'ambiguous', source: 'user_text', evidence: deictic };
+        } else {
+          const typo = findTypoPlace(userText, { requireLocative: true });
+          if (typo) {
+            const provisional = { value: typo.value, status: 'ok', source: 'user_text', evidence: typo.evidence };
+            const mapped = mapLocationWithLexicon(provisional, req.lexicon, userText);
+            location = mapped.source === 'lexicon' ? mapped : provisional;
+          }
+        }
+      } else if ((location.status === 'ok' || location.status === 'ambiguous') && isContextDependentLocation(location)) {
+        // 老地方/那里/那个地方等未命中词库时必须标歧义并澄清
+        const rawValue = location.value || location.evidence || null;
+        if (!rawValue) return { ok: false, reason: 'location_value_required' };
+        location = {
+          value: rawValue,
+          status: 'ambiguous',
+          source: 'user_text',
+          evidence: location.evidence || rawValue
+        };
+      } else if (location.status === 'ambiguous' && !location.value && !location.evidence) {
+        const deictic = extractDeicticFromInput(userText);
+        if (deictic) location = { value: deictic, status: 'ambiguous', source: 'user_text', evidence: deictic };
+      }
     }
   }
 

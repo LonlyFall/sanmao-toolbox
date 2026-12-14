@@ -382,6 +382,79 @@ async function main() {
       validateResponseShape(r.body).ok, p);
   }
 
+  // I01：模型把错别字地点漏抽为 missing 或直接回显错字，代码兜底/纠正为规范地点名，evidence 保留原文
+  const i01Missing = await parseOne('明儿上午9点去图书管还书', null, { itemValue: '去图书馆还书', status: 'missing', source: 'unknown', evidence: null });
+  check('I01 模型漏抽错别字地点 -> 规范图书馆/create + 时间保持',
+    i01Missing.status === 200 && i01Missing.body.parse.overall_action === 'create' &&
+    i01Missing.body.parse.time.need_clarification === false && i01Missing.body.parse.time.date === '2026-12-15' &&
+    i01Missing.body.parse.time.time_start === '09:00' &&
+    i01Missing.body.parse.location.status === 'ok' && i01Missing.body.parse.location.value === '图书馆' &&
+    i01Missing.body.parse.location.source === 'user_text' && i01Missing.body.parse.location.evidence === '图书管' &&
+    validateResponseShape(i01Missing.body).ok, i01Missing.body.parse);
+  const i01Typo = await parseOne('明儿上午9点去图书管还书', '图书管', { itemValue: '去图书馆还书', evidence: '图书管' });
+  check('I01 模型输出错字值 -> value 规范为图书馆，evidence 保留图书管',
+    i01Typo.status === 200 && i01Typo.body.parse.overall_action === 'create' &&
+    i01Typo.body.parse.location.value === '图书馆' && i01Typo.body.parse.location.evidence === '图书管' &&
+    i01Typo.body.parse.location.source === 'user_text' && validateResponseShape(i01Typo.body).ok, i01Typo.body.parse);
+
+  // 通用：常见公共场所的单个同音/形近错别字（不是只修 I01 一句）
+  const typoCases = [
+    ['去体育管打球', '体育管', '体育馆'],
+    ['到实验窒拿报告', '实验窒', '实验室'],
+    ['去火车战接人', '火车战', '火车站'],
+    ['去停车厂取车', '停车厂', '停车场'],
+    ['去公圆散步', '公圆', '公园'],
+    ['去超巿买东西', '超巿', '超市'],
+    ['去学效开会', '学效', '学校'],
+    ['去药电买药', '药电', '药店'],
+    ['去打印电打印', '打印电', '打印店'],
+    ['去食常吃饭', '食常', '食堂'],
+    ['去操厂跑步', '操厂', '操场'],
+    ['去宿社拿东西', '宿社', '宿舍'],
+    ['去银航取钱', '银航', '银行'],
+    ['去邮居寄信', '邮居', '邮局'],
+    ['去书电买书', '书电', '书店']
+  ];
+  for (const [input, typoToken, canonical] of typoCases) {
+    const r = await parseOne(input, null, { status: 'missing', source: 'unknown', evidence: null });
+    const p = r.body && r.body.parse;
+    check('地点错别字规范名：' + input + ' -> ' + canonical,
+      r.status === 200 && p.overall_action === 'create' && p.time.need_clarification === false &&
+      p.location.status === 'ok' && p.location.value === canonical &&
+      p.location.source === 'user_text' && p.location.evidence === typoToken &&
+      validateResponseShape(r.body).ok, p);
+  }
+
+  // 普通物品/动作词不能被错别字规则误当成地点
+  const notPlaceCases = [
+    '整理桌面文件',
+    '明天打印材料',
+    '做实验记录',
+    '给导师发邮件',
+    '处理超时订单',
+    '去打印点东西',
+    '找图书管理员'
+  ];
+  for (const input of notPlaceCases) {
+    const r = await parseOne(input, null, { status: 'missing', source: 'unknown', evidence: null });
+    const p = r.body && r.body.parse;
+    check('非地点不误伤：' + input,
+      r.status === 200 && p.overall_action === 'create' && p.location.status === 'missing' &&
+      p.location.value === null && p.location.source === 'unknown', p);
+  }
+
+  // 错别字地点若命中用户词库（词库含规范名或原文错字），词库映射优先
+  const lexTypo = {
+    version: 'lex-2026-12-14-11', source: 'user', updated_at: '2026-12-14T10:00:00+08:00',
+    entries: [{ term: '图书馆', meaning: '中心图书馆', type: 'place', tags: [], version: 1 }]
+  };
+  const lexTypoRes = await parseOne('明儿上午9点去图书管还书', null, { itemValue: '去图书馆还书', status: 'missing', source: 'unknown', evidence: null, lexicon: lexTypo });
+  check('错别字规范名命中词库 -> value 用词库 meaning/source=lexicon',
+    lexTypoRes.status === 200 && lexTypoRes.body.parse.overall_action === 'create' &&
+    lexTypoRes.body.parse.location.status === 'ok' && lexTypoRes.body.parse.location.value === '中心图书馆' &&
+    lexTypoRes.body.parse.location.source === 'lexicon' && lexTypoRes.body.parse.location.evidence === '图书管',
+    lexTypoRes.body.parse);
+
   // 词库命中时指示性地点可落地为具体地点（需词库）
   const lexDeictic = {
     version: 'lex-2026-12-14-09', source: 'user', updated_at: '2026-12-14T10:00:00+08:00',
