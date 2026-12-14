@@ -62,6 +62,13 @@
       }
     },
     {
+      "path": "pages/kb/index",
+      "style": {
+        "navigationStyle": "custom",
+        "backgroundColor": "#F5F4F1"
+      }
+    },
+    {
       "path": "pages/todo/edit",
       "style": {
         "navigationStyle": "custom",

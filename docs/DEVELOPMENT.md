@@ -1,7 +1,7 @@
 # 开发手册
 
 > 写给**接手的人或自动化代理**：照这一页就能构建、验证、发版，不依赖聊天记录。
-> 最后更新：2026-12-14，对应 App 1.2.0 / 契约 v1.8.0（#10 P1 结构化输出；#2 第二批地点词典；#14 一句话待办解析联调）。
+> 最后更新：2026-12-14，对应 App 1.2.0 / 契约 v1.8.0（#10 P1 结构化输出；#2 第二批地点词典；#14 一句话待办解析联调；#2 第三批知识库页）。
 
 ---
 
@@ -83,6 +83,7 @@ node test\algorithm.test.mjs      # 随机抽样算法
 node test\auth-store.test.mjs     # 登录态存储与表单校验
 node test\user-api.test.mjs       # 登录全流程（临时网关，端口 7803）
 node test\lexicon.test.mjs        # 地点词典客户端联调 56 项（临时网关，端口 7805）
+node test\kb.test.mjs             # 知识库 App 端联调 62 项（临时网关，端口 7806）
 node test\date-resolver.test.mjs  # 日期归一 32 条 + 边界，期望 PASS 47
 node test\advice.test.mjs         # 结构化校验/降级/渲染，期望 PASS 29
 node test\todo-parse.test.mjs     # #14 解析客户端 36 项（假网关，不依赖模型）
@@ -116,6 +117,17 @@ node tools\tool-gateway.mjs --port 7801 --fixture    # 固定 fixture，调试�
 | 删除词条 | `DELETE /api/lexicon/entries/lx_<id>?base_version=...` | 删除后其他设备同步时消失 |
 
 每次增删改把词库版本 `lex-YYYY-MM-DD-NN` 递增；写入都带 `base_version` 做乐观锁，版本过期返回 `LEXICON_CONFLICT` 并附最新快照。词典上限 500 条或 64KB，超了返回 `LEXICON_TOO_LARGE`。旧 `/api/aliases` 保留为兼容层，读写同一份词典表。手机端封装在 `common/agent/lexicon-api.js` 与 `common/store/lexicon-store.js`。
+
+「地点词典」下方是「知识库」入口（`pages/kb/index`）：登录后可查看自己的文档列表、上传纯文本文档、用一句话检索并查看出处（文档标题 + 段号 + 原文片段）。封装在 `common/agent/kb-api.js` 与 `common/store/kb-store.js`；服务端沿用现有接口，未改动：
+
+| 操作 | 请求 | 说明 |
+| --- | --- | --- |
+| 文档列表 | `GET /api/kb/documents` | 返回 `{documents:[{id,title,chunks,created_at,...}], embed}` |
+| 上传文档 | `POST /api/kb/documents` | `{title, text}`；标题留空用「未命名」，超过 100 字 App 提前拦下（服务端会截断） |
+| 检索 | `POST /api/kb/search` | `{query}`；返回 `{mode, hits:[{title, docId, seq, text, score, mode}]}`，默认最多 3 条 |
+| 删除文档 | `DELETE /api/kb/documents/<id>` | 删除后这份文档的片段不再被检索到 |
+
+限制沿用网关现有口径：只收纯文本（标题 + 正文，`.txt` / `.md` 内容），PDF / Word / 图片等二进制文件不支持（H5 预览可从 `.txt` / `.md` 文件读取，Android 端粘贴文本）；单次 JSON 请求体不超过 64KB（65536 字符，含标题与格式），超了本地拦下并提示拆成两份。文档列表按账号缓存到本地（`mmbox_kb_v1`），检索结果不落盘；退出、换账号或 token 失效时立即清空缓存。
 
 ### 3.5 契约验收（打真模型）
 
@@ -246,6 +258,9 @@ App 端入口在 `pages/todo/edit.vue`：新建时默认「一句话」，识别
 | 词典页保存提示“其他设备刚更新了词典” | 多台设备同时改同一账号的词库，旧版本提交被乐观锁拦下 | 列表已刷新为最新，确认内容后再点一次保存；删除同理 |
 | 词典页提示“已经有这个词了” | 同一词库内词条 `term` 唯一（去首尾空格后比较） | 直接编辑已有那一条，不要重复新增 |
 | 词典页离线 / 超时 | 局域网网关不可达，显示的是上次同步缓存 | 写入不会被假装成功；按提示检查网关地址或重试，恢复后「刷新」即可 |
+| 知识库提示「文档太长了」 | 单次 JSON 请求体超过网关 64KB（65536 字符）上限 | 按提示拆成两份再上传；App 本地就拦下，不会发出请求，填的内容还在 |
+| 知识库提示「只支持纯文本文件」 | 选了 PDF / Word / 图片等二进制文件 | 打开文件把文字复制后粘贴到正文框；H5 预览可直接读取 `.txt` / `.md` |
+| 知识库列表离线 / 上传或检索失败 | 局域网网关不可达，列表显示上次缓存 | 列表保留供查看，上传/检索/删除不会假装成功；按提示检查网关地址或重试 |
 | 登录提示“连不上工具网关” | 网关地址为空、服务没启动或不在同一网络 | 点提示旁的「去连接设置」，先做连通性自检 |
 | 手机连不上模型 | 电脑 IP 变了（校园网 DHCP）或防火墙拦截 | 设置页先做「连通性自检」；长期方案用 Tailscale `100.x` 地址，别用 `10.x` 直连 |
 | 一句话解析提示「模型服务连不上」 | 网关可访问但 LM Studio 没启动，或 `MMBOX_MODEL_BASE` 指错 | 检查 1234 的 `/v1/models`；网关启动日志会打印 `model=...@...` |

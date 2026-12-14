@@ -1,6 +1,7 @@
 ﻿// UI smoke test for the H5 build: renders pages with a mocked native bridge
 // and asserts that no clock time leaks into the plan display.
 const path = require('path');
+const os = require('os');
 const http = require('http');
 const fs = require('fs');
 const puppeteer = require('C:/Users/user/.workbuddy/binaries/node/workspace/node_modules/puppeteer-core');
@@ -74,6 +75,9 @@ window.MMBoxNative = {
   let lexSeq = 0;
   let lexEntries = [];
   let injectConflict = false;
+  let kbSeq = 0;
+  let kbDocs = [];
+  let kbChunks = [];
   const parseCalls = [];
   const lexVersion = () => 'lex-2026-12-14-' + String(lexRev).padStart(2, '0');
   const lexSnap = () => ({
@@ -261,6 +265,88 @@ window.MMBoxNative = {
           }
           lexRev += 1;
           jsonOut(res, { ok: true, removed: m[1], lexicon: lexSnap() });
+          return;
+        }
+        jsonOut(res, { ok: false, error: { code: 'BAD_REQUEST', message: 'mock 未实现' } });
+      });
+      return;
+    }
+    if (req.url.indexOf('/api/kb') === 0) {
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        const raw = Buffer.concat(chunks).toString('utf8');
+        let body = {};
+        try {
+          body = JSON.parse(raw || '{}');
+        } catch (e) {
+          body = {};
+        }
+        const urlPath = req.url.split('?')[0];
+        if (raw.length > 64 * 1024) {
+          jsonOut(res, { ok: false, error: { code: 'BAD_REQUEST', message: 'JSON 解析失败' } });
+          return;
+        }
+        if (req.method === 'GET' && urlPath === '/api/kb/documents') {
+          jsonOut(res, { ok: true, documents: kbDocs.slice().sort((a, b) => b.id - a.id).map((d) => Object.assign({}, d)), embed: false });
+          return;
+        }
+        if (req.method === 'POST' && urlPath === '/api/kb/documents') {
+          const text = String(body.text || '');
+          if (!text.trim()) {
+            jsonOut(res, { ok: false, error: { code: 'BAD_DOC', message: '内容不能为空' } });
+            return;
+          }
+          const pieces = [];
+          text.replace(/\r\n/g, '\n').trim().split(/\n{2,}/).map((s) => s.trim()).filter(Boolean).forEach((p) => {
+            for (let i = 0; i < p.length; i += 300) pieces.push(p.slice(i, i + 300));
+          });
+          if (!pieces.length) {
+            jsonOut(res, { ok: false, error: { code: 'BAD_DOC', message: '切不出片段' } });
+            return;
+          }
+          const doc = {
+            id: ++kbSeq,
+            title: String(body.title || '未命名').slice(0, 100),
+            source: body.source || 'manual',
+            created_at: Date.now(),
+            chunks: pieces.length
+          };
+          kbDocs.push(doc);
+          pieces.forEach((t, i) => kbChunks.push({ id: kbChunks.length + 1, docId: doc.id, seq: i, text: t, title: doc.title }));
+          jsonOut(res, { ok: true, doc: { id: doc.id, chunks: pieces.length, embedded: 0 } });
+          return;
+        }
+        if (req.method === 'POST' && urlPath === '/api/kb/search') {
+          const query = String(body.query || '').trim();
+          if (!query) {
+            jsonOut(res, { ok: false, error: { code: 'BAD_QUERY', message: '查询不能为空' } });
+            return;
+          }
+          const q = query.toLowerCase().replace(/[^\u4e00-\u9fa5a-z0-9]+/g, '');
+          const grams = [];
+          for (let i = 0; i < q.length - 1; i += 1) grams.push(q.slice(i, i + 2));
+          const hits = kbChunks.map((c) => {
+            let hit = 0;
+            grams.forEach((g) => {
+              if (c.text.toLowerCase().indexOf(g) >= 0) hit += 1;
+            });
+            return { id: c.id, docId: c.docId, title: c.title, seq: c.seq, text: c.text, score: grams.length ? hit / Math.sqrt(grams.length) : 0, mode: 'keyword' };
+          }).filter((x) => x.score > 0).sort((a, b) => b.score - a.score).slice(0, Number(body.topK) || 3);
+          jsonOut(res, { ok: true, mode: 'keyword', hits });
+          return;
+        }
+        const kbDel = /^\/api\/kb\/documents\/(\d+)$/.exec(urlPath);
+        if (req.method === 'DELETE' && kbDel) {
+          const id = Number(kbDel[1]);
+          const before = kbDocs.length;
+          kbDocs = kbDocs.filter((d) => d.id !== id);
+          if (kbDocs.length === before) {
+            jsonOut(res, { ok: false, error: { code: 'NOT_FOUND', message: '没有这份文档' } });
+            return;
+          }
+          kbChunks = kbChunks.filter((c) => c.docId !== id);
+          jsonOut(res, { ok: true });
           return;
         }
         jsonOut(res, { ok: false, error: { code: 'BAD_REQUEST', message: 'mock 未实现' } });
@@ -525,6 +611,156 @@ window.MMBoxNative = {
     afterDuplicateCancel: lexFinalText.indexOf('共 2 条') >= 0 && lexFinalText.indexOf('lex-2026-12-14-06') >= 0
   };
 
+  // ---------- 知识库页（#2 第三批）：空态、上传、列表、检索出处、删除、超限/空正文提示 ----------
+  const setKbField = async (selector, value, isArea) => {
+    await page.evaluate((sel, val, area) => {
+      const host = document.querySelector(sel);
+      if (!host) return;
+      const el = area
+        ? (host.tagName === 'TEXTAREA' ? host : host.querySelector('textarea'))
+        : (host.tagName === 'INPUT' ? host : host.querySelector('input'));
+      if (!el) return;
+      const proto = area ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
+      setter.call(el, val);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    }, selector, value, isArea);
+    await nap(180);
+  };
+  const kbFormError = () => page.evaluate(() => {
+    const el = document.querySelector('.kb-editor .form-error');
+    return el ? el.innerText.replace(/\s+/g, ' ').trim() : '';
+  });
+  const docAction = (title, action) => page.evaluate((t, a) => {
+    const rows = Array.from(document.querySelectorAll('.doc'));
+    const row = rows.find((el) => (el.innerText || '').indexOf(t) >= 0);
+    if (!row) return false;
+    const acts = Array.from(row.querySelectorAll('.act'));
+    const hit = acts.find((el) => (el.innerText || '').trim().indexOf(a) >= 0);
+    if (!hit) return false;
+    hit.click();
+    return true;
+  }, title, action);
+
+  await page.evaluate(() => { location.hash = '#/pages/kb/index'; });
+  await nap(1400);
+  const kbEmptyText = await bodyText();
+  await page.screenshot({ path: path.join(__dirname, 'kb-empty.png') });
+
+  await page.click('.upload-btn');
+  await nap(500);
+
+  // 文件读取（仅 H5）：不支持的格式给可操作提示；.txt 自动填入标题与正文
+  const kbTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mmbox-kb-smoke-'));
+  const badFile = path.join(kbTmp, 'paper.pdf');
+  const txtFile = path.join(kbTmp, 'notes.txt');
+  fs.writeFileSync(badFile, '%PDF-1.4 fake', 'utf8');
+  fs.writeFileSync(txtFile, '读书笔记：图书馆三楼有研讨间，可以提前预约。', 'utf8');
+  let chooser = page.waitForFileChooser();
+  await page.click('.file-btn');
+  await chooser.then((c) => c.accept([badFile]));
+  await nap(600);
+  const kbBadFileError = await kbFormError();
+  chooser = page.waitForFileChooser();
+  await page.click('.file-btn');
+  await chooser.then((c) => c.accept([txtFile]));
+  await nap(800);
+  const kbImported = await page.evaluate(() => {
+    const host = document.querySelector('.kb-editor input');
+    const input = host && (host.tagName === 'INPUT' ? host : host.querySelector('input'));
+    const taHost = document.querySelector('.kb-editor textarea');
+    const ta = taHost && (taHost.tagName === 'TEXTAREA' ? taHost : taHost.querySelector('textarea'));
+    const fh = document.querySelector('.kb-editor .file-hint');
+    return { title: input ? input.value : '', text: ta ? ta.value : '', hint: fh ? fh.innerText.replace(/\s+/g, ' ').trim() : '' };
+  });
+  try {
+    fs.rmSync(kbTmp, { recursive: true, force: true });
+  } catch (e) {
+    /* ignore */
+  }
+
+  await setKbField('.kb-editor input', '学校地点');
+  await setKbField('.kb-editor textarea', '42栋是番禺校区的教学楼，从宿舍步行大约 8 分钟。\n\n图书馆在 42 栋北侧，二楼有自习区。', true);
+  await page.click('.kb-editor .primary');
+  await nap(1100);
+  const kbOneText = await bodyText();
+
+  await page.click('.upload-btn');
+  await nap(500);
+  await setKbField('.kb-editor input', '课程笔记');
+  await setKbField('.kb-editor textarea', '编译原理的语法分析通常分为自顶向下和自底向上两类。自底向上常用 LR 分析法，需要构造项目集规范族。', true);
+  await page.click('.kb-editor .primary');
+  await nap(1100);
+  const kbTwoText = await bodyText();
+  await page.screenshot({ path: path.join(__dirname, 'kb-list.png') });
+
+  await setKbField('.search-card input', '42栋怎么走');
+  await page.click('.search-btn');
+  await nap(1000);
+  const kbSearch1 = await bodyText();
+
+  await setKbField('.search-card input', 'LR 分析法是什么');
+  await page.click('.search-btn');
+  await nap(1000);
+  const kbSearch2 = await bodyText();
+  await page.screenshot({ path: path.join(__dirname, 'kb-search.png') });
+
+  await setKbField('.search-card input', 'zzqqxx 不存在的词');
+  await page.click('.search-btn');
+  await nap(1000);
+  const kbMissText = await bodyText();
+
+  // 超限：本地拦下，不发请求，列表不变，填的内容保留在表单里
+  await page.click('.upload-btn');
+  await nap(500);
+  await setKbField('.kb-editor input', '超长文档');
+  await setKbField('.kb-editor textarea', 'a'.repeat(70000), true);
+  await page.click('.kb-editor .primary');
+  await nap(700);
+  const kbBigError = await kbFormError();
+  const kbTwoAfterBig = await bodyText();
+  const kbBigTextKept = await page.evaluate(() => {
+    const el = document.querySelector('.kb-editor textarea');
+    const ta = el && el.tagName === 'TEXTAREA' ? el : el && el.querySelector('textarea');
+    return !!ta && ta.value.length === 70000;
+  });
+  await page.screenshot({ path: path.join(__dirname, 'kb-upload-error.png') });
+
+  await setKbField('.kb-editor textarea', '   ', true);
+  await page.click('.kb-editor .primary');
+  await nap(600);
+  const kbEmptyError = await kbFormError();
+  await page.click('.kb-editor .ghost');
+  await nap(450);
+  const kbAfterCancel = await bodyText();
+
+  // 删除：二次确认，删除后列表刷新，旧检索结果不再引用已删文档
+  await docAction('课程笔记', '删除');
+  await nap(400);
+  const kbConfirm = await bodyText();
+  await docAction('课程笔记', '确认删除');
+  await nap(1100);
+  const kbDeleted = await bodyText();
+
+  const kbPages = {
+    emptyRendered: kbEmptyText.indexOf('还没有文档') >= 0 && kbEmptyText.indexOf('共 0 份文档') >= 0 && kbEmptyText.indexOf('文档（0）') >= 0,
+    entryOnSettings: authSettingsText.indexOf('知识库') >= 0,
+    badFileHint: kbBadFileError.indexOf('只支持纯文本文件') >= 0 && kbBadFileError.indexOf('粘贴') >= 0,
+    txtImported: kbImported.title === 'notes' && kbImported.text.indexOf('图书馆三楼有研讨间') >= 0 && kbImported.hint.indexOf('已读取 notes.txt') >= 0,
+    created: kbOneText.indexOf('学校地点') >= 0 && kbOneText.indexOf('共 1 份文档') >= 0 && kbOneText.indexOf('2 段') >= 0 && kbOneText.indexOf('已上传，共 2 段') >= 0,
+    secondCreated: kbTwoText.indexOf('课程笔记') >= 0 && kbTwoText.indexOf('共 2 份文档') >= 0 && kbTwoText.indexOf('文档（2）') >= 0,
+    searchFirst: /找到 \d+ 条相关片段/.test(kbSearch1) && kbSearch1.indexOf('关键词检索') >= 0 && kbSearch1.indexOf('出处：学校地点 · 第 1 段') >= 0 && kbSearch1.indexOf('42栋是番禺校区') >= 0,
+    searchSecond: kbSearch2.indexOf('出处：课程笔记 · 第 1 段') >= 0 && kbSearch2.indexOf('LR 分析法') >= 0 && kbSearch2.indexOf('第 1 段') >= 0,
+    searchMiss: kbMissText.indexOf('没找到相关内容') >= 0,
+    oversizeHint: kbBigError.indexOf('拆成两份') >= 0 && kbBigError.indexOf('65536') >= 0 && kbTwoAfterBig.indexOf('共 2 份文档') >= 0,
+    bigTextKept: kbBigTextKept,
+    emptyHint: kbEmptyError.indexOf('正文不能为空') >= 0,
+    afterCancel: kbAfterCancel.indexOf('共 2 份文档') >= 0 && kbAfterCancel.indexOf('正文（纯文本）') < 0,
+    deleteConfirm: kbConfirm.indexOf('删除后这份文档的所有片段都会移除') >= 0,
+    deleted: kbDeleted.indexOf('课程笔记') < 0 && kbDeleted.indexOf('共 1 份文档') >= 0 && kbDeleted.indexOf('文档（1）') >= 0 && kbDeleted.indexOf('出处：课程笔记') < 0,
+    finalList: kbDeleted.indexOf('学校地点') >= 0 && kbDeleted.indexOf('2 段') >= 0
+  };
+
   // ---------- 一句话建待办（#14）：create / clarify / reject / 失败降级 ----------
   const quickBody = () => page.evaluate(() => document.body.innerText.replace(/\s+/g, ' '));
   const setQuickText = async (value) => {
@@ -697,6 +933,7 @@ window.MMBoxNative = {
     leaks,
     authPages,
     lexPages,
+    kbPages,
     quickPages,
     errors: unexpectedErrors,
     expectedErrors

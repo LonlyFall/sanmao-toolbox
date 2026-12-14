@@ -7,18 +7,27 @@
 
 import * as auth from '../store/auth-store.js';
 import * as api from './user-api.js';
+import { clearLocal as clearKbCache } from '../store/kb-store.js';
+
+function clearCacheOnSwitch(prevOwner) {
+  const next = auth.state.user && auth.state.user.id ? auth.state.user.id : null;
+  if (prevOwner !== null && prevOwner !== undefined && next !== prevOwner) clearKbCache();
+}
 
 export async function signIn(gatewayBase, account, password) {
   auth.init();
+  const prevOwner = auth.state.user && auth.state.user.id ? auth.state.user.id : null;
   const r = await api.login(gatewayBase, { account, password });
   if (!r.ok) return r;
   auth.save(r.token, r.user);
+  clearCacheOnSwitch(prevOwner);
   return { ok: true, user: r.user, aliases: r.aliases || [] };
 }
 
 /** 注册成功后立刻用同一账号登录，免去用户再填一次 */
 export async function signUp(gatewayBase, input) {
   auth.init();
+  const prevOwner = auth.state.user && auth.state.user.id ? auth.state.user.id : null;
   const reg = await api.register(gatewayBase, input);
   if (!reg.ok) return reg;
   const r = await api.login(gatewayBase, { account: input.phone, password: input.password });
@@ -26,6 +35,7 @@ export async function signUp(gatewayBase, input) {
     return Object.assign({}, r, { registered: true });
   }
   auth.save(r.token, r.user);
+  clearCacheOnSwitch(prevOwner);
   return { ok: true, user: r.user };
 }
 
@@ -51,6 +61,7 @@ export async function verify(gatewayBase) {
   }
   if (r.errorCode === 'UNAUTHORIZED') {
     auth.markExpired();
+    clearKbCache();
     return { ok: false, state: 'expired', error: api.errorText('UNAUTHORIZED') };
   }
   auth.markOffline(r.errorCode);
@@ -62,6 +73,7 @@ export async function signOut(gatewayBase) {
   auth.init();
   const token = auth.state.token;
   auth.clear();
+  clearKbCache();
   if (!token || !gatewayBase) return { ok: true };
   try {
     await api.logout(gatewayBase, token);

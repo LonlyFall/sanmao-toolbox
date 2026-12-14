@@ -58,6 +58,13 @@
         </view>
         <text class="lex-arrow">›</text>
       </view>
+      <view class="lex-row" @click="goKb">
+        <view class="lex-main">
+          <text class="lex-title">知识库</text>
+          <text class="lex-sub">上传纯文本文档（.txt / .md 内容），用自己的话检索并查看出处</text>
+        </view>
+        <text class="lex-arrow">›</text>
+      </view>
     </view>
 
     <view class="card">
@@ -253,6 +260,9 @@ export default {
     },
     goLexicon() {
       uni.navigateTo({ url: '/pages/lexicon/index' });
+    },
+    goKb() {
+      uni.navigateTo({ url: '/pages/kb/index' });
     },
     async recheck() {
       if (this.checking) return;
