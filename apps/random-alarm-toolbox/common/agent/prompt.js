@@ -92,9 +92,10 @@ export function buildSystemPrompt({ today, weekday, city, tz = 'Asia/Shanghai' }
     .replace('{{dateTable}}', buildDateTable(today));
 }
 
-export function buildUserMessage({ title, note, mode, resolution, today }) {
+export function buildUserMessage({ title, note, mode, resolution, today, place }) {
   let text = '待办：' + String(title || '').trim();
   if (note && String(note).trim()) text += '\n补充：' + String(note).trim();
+  if (place && String(place).trim()) text += '\n地点：' + String(place).trim();
   if (resolution) {
     text += '\n系统已解析（必须原样使用）：';
     text += '\nraw_expression: ' + String(resolution.raw_expression || '(无日期)');

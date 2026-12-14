@@ -294,6 +294,7 @@ export function createAgent(options) {
         content: buildUserMessage({
           title: todo.title,
           note: todo.note,
+          place: todo.place,
           mode: opts.mode,
           resolution,
           today
@@ -349,7 +350,8 @@ export function createAgent(options) {
         plan,
         payloads,
         title: todo.title,
-        note: todo.note
+        note: todo.note,
+        place: todo.place
       });
       trace.schemaOk = check.schemaValid !== false;
       trace.riskFlags = check.riskFlags || [];

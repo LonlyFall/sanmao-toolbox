@@ -148,7 +148,7 @@ function collectNumbers(value, out) {
   else if (value && typeof value === 'object') Object.values(value).forEach((v) => collectNumbers(v, out));
 }
 
-function allowedNumbers(payloads, title, note) {
+function allowedNumbers(payloads, title, note, place) {
   const out = new Set();
   payloads.forEach((p) => {
     collectNumbers(p, out);
@@ -160,7 +160,7 @@ function allowedNumbers(payloads, title, note) {
     const hi = p && p.daily ? p.daily.temp_max_c : null;
     if (typeof lo === 'number' && typeof hi === 'number') out.add(Math.abs(hi - lo));
   });
-  numbersIn(String(title || '') + ' ' + String(note || '')).forEach((n) => out.add(n));
+  numbersIn(String(title || '') + ' ' + String(note || '') + ' ' + String(place || '')).forEach((n) => out.add(n));
   return out;
 }
 
@@ -231,7 +231,7 @@ function fail(degraded, extra) {
  * ok=false 且 errorCode='NO_WEATHER_DATA' 时按幻觉错误处理（与 P0 一致）；
  * ok=false 且 degraded 非空时用确定性模板降级。
  */
-export function validateAdvice({ json, resolver, plan, payloads, title, note } = {}) {
+export function validateAdvice({ json, resolver, plan, payloads, title, note, place } = {}) {
   const risk = new Set();
   const timeGuard = [];
   const dateGuard = [];
@@ -285,7 +285,7 @@ export function validateAdvice({ json, resolver, plan, payloads, title, note } =
   }
 
   // 没查过工具却写天气数值/“已查询”：与 P0 一致，按幻觉拦下
-  const allowed = allowedNumbers(payloads, title, note);
+  const allowed = allowedNumbers(payloads, title, note, place);
   if (!payloads.length) {
     if (weatherNumbers(text).length > 0 || claimsQueried(text)) {
       return {
@@ -327,7 +327,7 @@ export function validateAdvice({ json, resolver, plan, payloads, title, note } =
   let degraded = '';
   if (payloads.length) {
     const allowForText = new Set(allowedSlots);
-    timesIn(String(title || '') + ' ' + String(note || '')).forEach((t) => allowForText.add(t));
+    timesIn(String(title || '') + ' ' + String(note || '') + ' ' + String(place || '')).forEach((t) => allowForText.add(t));
     const guarded = sanitizeTimes(text, allowForText);
     if (guarded.replaced.length) {
       timeGuard.push(...guarded.replaced);

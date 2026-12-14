@@ -281,7 +281,7 @@ export default {
       });
 
       const r = await agent.suggest(
-        { title: todo.title, note: todo.note, dueAt: todo.dueAt },
+        { title: todo.title, note: todo.note, place: todo.place, dueAt: todo.dueAt },
         { mode: todo.mode === 'compact' ? 'compact' : 'daily' }
       );
 

@@ -94,6 +94,9 @@ public class NativeBridge {
                 case "requestNotification":
                     activity.requestNotificationPermission();
                     return ok();
+                case "location":
+                    activity.requestCurrentLocation(p.optString("id", ""));
+                    return ok();
                 case "remind": {
                     TodoReminder.schedule(activity, p.optString("id"), p.optLong("at", 0),
                             p.optString("title"), p.optString("mode", "notify"));
@@ -217,6 +220,19 @@ public class NativeBridge {
                         == PackageManager.PERMISSION_GRANTED;
             }
             return true;
+        }
+        if ("location_fine".equals(name)) {
+            if (Build.VERSION.SDK_INT < 23) return true;
+            return c.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                    == PackageManager.PERMISSION_GRANTED;
+        }
+        if ("location_coarse".equals(name)) {
+            if (Build.VERSION.SDK_INT < 23) return true;
+            return c.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
+                    == PackageManager.PERMISSION_GRANTED;
+        }
+        if ("location".equals(name)) {
+            return permValue("location_fine") || permValue("location_coarse");
         }
         if ("exact".equals(name)) {
             return AlarmScheduler.canExact(c);

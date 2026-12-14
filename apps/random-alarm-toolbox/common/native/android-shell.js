@@ -190,6 +190,54 @@ export function releaseScreenFlags() {
   // 由 stopRing 一并处理
 }
 
+/** 当前定位权限状态（仅前台定位所需的两项） */
+export function locationPermission() {
+  const fine = perm('location_fine');
+  const coarse = perm('location_coarse');
+  return { fine, coarse, any: fine || coarse };
+}
+
+/**
+ * 前台单次取点：call('location') 立即返回，结果由 Java 侧通过
+ * window.__mmBoxLocation(id, resultJson) 回调。只在用户点击时调用。
+ */
+export function requestCurrentLocation(options = {}) {
+  return new Promise((resolve) => {
+    let done = false;
+    const id = 'loc_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
+    const finish = (raw) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (typeof window !== 'undefined' && window.__mmBoxLocation) {
+        // 保留全局回调供下次请求覆盖，但清掉本次引用
+        if (window.__mmBoxLocationId === id) {
+          window.__mmBoxLocation = null;
+          window.__mmBoxLocationId = '';
+        }
+      }
+      let r = raw;
+      if (typeof raw === 'string' && raw) {
+        try { r = JSON.parse(raw); } catch (e) { r = { ok: false, error: 'LOCATION_UNAVAILABLE' }; }
+      }
+      resolve(r && typeof r === 'object' ? r : { ok: false, error: 'LOCATION_UNAVAILABLE' });
+    };
+    if (typeof window !== 'undefined') {
+      window.__mmBoxLocationId = id;
+      window.__mmBoxLocation = function (cbId, raw) {
+        if (cbId !== id) return;
+        finish(raw);
+      };
+    }
+    const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 15000;
+    const timer = setTimeout(() => finish({ ok: false, error: 'LOCATION_TIMEOUT' }), timeoutMs + 1500);
+    const r = call('location', { id });
+    if (!r || r.ok === false) {
+      finish({ ok: false, error: (r && r.error) || 'LOCATION_UNAVAILABLE' });
+    }
+  });
+}
+
 /** 壳里用原生 HTTP：WebView 直接 fetch 会被 CORS 和明文混载拦掉 */
 export function httpAvailable() {
   return true;

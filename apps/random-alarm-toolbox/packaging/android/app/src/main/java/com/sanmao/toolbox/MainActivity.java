@@ -5,9 +5,16 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.location.Address;
+import android.location.Geocoder;
+import android.location.Location;
+import android.location.LocationListener;
+import android.location.LocationManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -15,9 +22,14 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import org.json.JSONObject;
+
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -30,8 +42,14 @@ public class MainActivity extends Activity {
     static final String HOST = "appassets.local";
     static final String BASE_URL = "https://" + HOST + "/";
     private static final int REQ_NOTIFICATION = 1001;
+    private static final int REQ_LOCATION = 1002;
+    private static final long LOCATION_TIMEOUT_MS = 12000;
 
     private WebView webView;
+    private final Handler locationHandler = new Handler(Looper.getMainLooper());
+    private String pendingLocationId = "";
+    private LocationListener currentLocationListener;
+    private Runnable locationTimeoutRoutine;
 
     /** 小组件/通知点进来时要跳的页面，等 JS 就绪后取走 */
     static volatile String pendingRoute = null;
@@ -226,7 +244,237 @@ public class MainActivity extends Activity {
         if (requestCode == REQ_NOTIFICATION) {
             boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
             notifyPermissionResult(granted);
+        } else if (requestCode == REQ_LOCATION) {
+            boolean granted = (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED)
+                    || checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                    || checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+            if (granted) {
+                doFetchCurrentLocation();
+            } else {
+                notifyLocationError("PERMISSION_DENIED", "未授予定位权限");
+            }
         }
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* #15 前台单次定位：仅在用户点“使用当前位置”时取一次，不后台、不存轨迹 */
+    /* ------------------------------------------------------------------ */
+
+    void requestCurrentLocation(String id) {
+        pendingLocationId = id == null ? "" : id;
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    if (Build.VERSION.SDK_INT >= 23
+                            && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED
+                            && checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                        try {
+                            requestPermissions(new String[]{
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION
+                            }, REQ_LOCATION);
+                        } catch (Throwable t) {
+                            notifyLocationError("LOCATION_UNAVAILABLE", String.valueOf(t));
+                        }
+                        return;
+                    }
+                    doFetchCurrentLocation();
+                } catch (Throwable t) {
+                    notifyLocationError("LOCATION_UNAVAILABLE", String.valueOf(t));
+                }
+            }
+        });
+    }
+
+    private void cleanupLocation() {
+        try {
+            if (locationTimeoutRoutine != null) {
+                locationHandler.removeCallbacks(locationTimeoutRoutine);
+            }
+        } catch (Throwable ignored) {
+        }
+        locationTimeoutRoutine = null;
+        try {
+            if (currentLocationListener != null) {
+                LocationManager lm = (LocationManager) getSystemService(LOCATION_SERVICE);
+                if (lm != null) lm.removeUpdates(currentLocationListener);
+            }
+        } catch (Throwable ignored) {
+        }
+        currentLocationListener = null;
+    }
+
+    private void doFetchCurrentLocation() {
+        try {
+            final LocationManager lm = (LocationManager) getSystemService(LOCATION_SERVICE);
+            if (lm == null) {
+                notifyLocationError("LOCATION_UNAVAILABLE", "定位服务不可用");
+                return;
+            }
+            boolean fine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+            boolean coarse = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+            if (!fine && !coarse) {
+                notifyLocationError("PERMISSION_DENIED", "未授予定位权限");
+                return;
+            }
+            List<String> wanted = new ArrayList<>();
+            if (fine) {
+                wanted.add(LocationManager.GPS_PROVIDER);
+                wanted.add(LocationManager.NETWORK_PROVIDER);
+            } else {
+                // Android 12+ 可能只授予大致位置（COARSE），用网络定位照常工作
+                wanted.add(LocationManager.NETWORK_PROVIDER);
+            }
+            final List<String> providers = new ArrayList<>();
+            for (String p : wanted) {
+                try {
+                    if (lm.isProviderEnabled(p)) providers.add(p);
+                } catch (Throwable ignored) {
+                }
+            }
+            if (providers.isEmpty()) {
+                notifyLocationError("LOCATION_DISABLED", "系统定位已关闭");
+                return;
+            }
+            cleanupLocation();
+            final boolean grantedFine = fine;
+            final boolean[] finished = new boolean[]{false};
+            final LocationListener listener = new LocationListener() {
+                @Override
+                public void onLocationChanged(Location location) {
+                    if (location == null || finished[0]) return;
+                    finished[0] = true;
+                    cleanupLocation();
+                    finishLocation(location, grantedFine);
+                }
+
+                @Override
+                public void onProviderEnabled(String provider) {
+                }
+
+                @Override
+                public void onProviderDisabled(String provider) {
+                }
+
+                @Override
+                public void onStatusChanged(String provider, int status, Bundle extras) {
+                }
+            };
+            currentLocationListener = listener;
+            locationTimeoutRoutine = new Runnable() {
+                @Override
+                public void run() {
+                    if (finished[0]) return;
+                    finished[0] = true;
+                    cleanupLocation();
+                    notifyLocationError("LOCATION_TIMEOUT", "定位超时");
+                }
+            };
+            locationHandler.postDelayed(locationTimeoutRoutine, LOCATION_TIMEOUT_MS);
+            boolean requested = false;
+            for (String p : providers) {
+                try {
+                    lm.requestLocationUpdates(p, 0L, 0f, listener, Looper.getMainLooper());
+                    requested = true;
+                } catch (Throwable ignored) {
+                }
+            }
+            if (!requested) {
+                cleanupLocation();
+                notifyLocationError("LOCATION_UNAVAILABLE", "无法发起定位请求");
+            }
+        } catch (Throwable t) {
+            cleanupLocation();
+            notifyLocationError("LOCATION_UNAVAILABLE", String.valueOf(t));
+        }
+    }
+
+    private static void appendAddressPart(StringBuilder sb, String part) {
+        if (part == null) return;
+        String s = part.trim();
+        if (s.isEmpty() || sb.indexOf(s) >= 0) return;
+        sb.append(s);
+    }
+
+    private void finishLocation(final Location location, final boolean grantedFine) {
+        final double lat = location.getLatitude();
+        final double lng = location.getLongitude();
+        final float accuracy = location.getAccuracy();
+        final String provider = location.getProvider() == null ? "" : location.getProvider();
+        final long at = location.getTime() > 0 ? location.getTime() : System.currentTimeMillis();
+        final String precision = grantedFine && accuracy > 0f && accuracy <= 100f ? "fine" : "coarse";
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String address = "";
+                try {
+                    Geocoder geocoder = new Geocoder(MainActivity.this, Locale.getDefault());
+                    List<Address> list = geocoder.getFromLocation(lat, lng, 1);
+                    if (list != null && !list.isEmpty()) {
+                        Address a = list.get(0);
+                        StringBuilder sb = new StringBuilder();
+                        String feature = a.getFeatureName();
+                        if (feature != null && !feature.isEmpty() && !feature.matches("\\d+")) {
+                            sb.append(feature);
+                        }
+                        if (sb.length() == 0) {
+                            appendAddressPart(sb, a.getSubLocality());
+                            appendAddressPart(sb, a.getThoroughfare());
+                            appendAddressPart(sb, a.getSubThoroughfare());
+                            if (sb.length() == 0) appendAddressPart(sb, a.getLocality());
+                        }
+                        if (sb.length() == 0 && a.getAddressLine(0) != null) sb.append(a.getAddressLine(0));
+                        address = sb.toString();
+                    }
+                } catch (Throwable ignored) {
+                    // 地理编码失败/无网络时保底返回坐标，由 JS 生成“当前位置（lat, lng）”
+                }
+                try {
+                    JSONObject o = new JSONObject();
+                    o.put("ok", true);
+                    o.put("lat", lat);
+                    o.put("lng", lng);
+                    o.put("accuracy", accuracy);
+                    o.put("precision", precision);
+                    o.put("provider", provider);
+                    o.put("address", address == null ? "" : address);
+                    o.put("at", at);
+                    notifyLocationRaw(o.toString());
+                } catch (Throwable t) {
+                    notifyLocationError("LOCATION_UNAVAILABLE", String.valueOf(t));
+                }
+            }
+        }, "mmbox-geocode").start();
+    }
+
+    private void notifyLocationError(String code, String message) {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("ok", false);
+            o.put("error", code == null ? "LOCATION_UNAVAILABLE" : code);
+            o.put("message", message == null ? "" : message);
+            notifyLocationRaw(o.toString());
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void notifyLocationRaw(final String json) {
+        final String id = pendingLocationId == null ? "" : pendingLocationId;
+        pendingLocationId = "";
+        if (webView == null) return;
+        webView.post(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    webView.evaluateJavascript(
+                            "window.__mmBoxLocation&&window.__mmBoxLocation("
+                                    + JSONObject.quote(id) + ","
+                                    + JSONObject.quote(json) + ")", null);
+                } catch (Throwable ignored) {
+                }
+            }
+        });
     }
 
     private void notifyPermissionResult(final boolean granted) {
@@ -288,6 +536,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        cleanupLocation();
         if (webView != null) {
             try {
                 webView.destroy();

@@ -33,6 +33,9 @@ export const openBackgroundSettings = (...a) => impl.openBackgroundSettings(...a
 
 export const requestNotificationPermission = (...a) => impl.requestNotificationPermission(...a);
 
+export const locationPermission = (...a) => impl.locationPermission(...a);
+export const requestCurrentLocation = (...a) => impl.requestCurrentLocation(...a);
+
 export const scheduleAlarm = (...a) => impl.scheduleAlarm(...a);
 export const cancelAlarm = (...a) => impl.cancelAlarm(...a);
 export const nextSystemAlarmIn = (...a) => impl.nextSystemAlarmIn(...a);

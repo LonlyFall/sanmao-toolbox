@@ -726,6 +726,76 @@ export function stopRinging() {
 }
 
 /** 诊断信息，权限页底部展示，方便排查"为什么不响" */
+/** 当前前台定位权限状态（Android 6+ 运行时权限） */
+export function locationPermission() {
+  if (!isAndroid()) return { fine: false, coarse: false, any: false };
+  let fine = false;
+  let coarse = false;
+  try {
+    if (sdkInt() >= 23) {
+      fine = checkSelfPermission('android.permission.ACCESS_FINE_LOCATION');
+      coarse = checkSelfPermission('android.permission.ACCESS_COARSE_LOCATION');
+    } else {
+      fine = true;
+      coarse = true;
+    }
+  } catch (e) {
+    logErr('locationPermission', e);
+  }
+  return { fine, coarse, any: fine || coarse };
+}
+
+/**
+ * 前台单次取点：uni-app App 运行时走 HTML5+ 定位（无后台、无轨迹）。
+ * 失败统一返回 { ok:false, error }，由页面降级到手填/常用地点。
+ */
+export function requestCurrentLocation(options = {}) {
+  return new Promise((resolve) => {
+    if (!isAndroid() || typeof plus === 'undefined' || !plus.geolocation) {
+      resolve({ ok: false, error: 'UNSUPPORTED' });
+      return;
+    }
+    const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 15000;
+    let done = false;
+    const finish = (res) => {
+      if (done) return;
+      done = true;
+      resolve(res);
+    };
+    setTimeout(() => finish({ ok: false, error: 'LOCATION_TIMEOUT' }), timeoutMs + 1000);
+    try {
+      plus.geolocation.getCurrentPosition(
+        (pos) => {
+          const c = (pos && pos.coords) || {};
+          const acc = Number(c.accuracy) || 0;
+          const fine = locationPermission().fine;
+          finish({
+            ok: true,
+            lat: Number(c.latitude),
+            lng: Number(c.longitude),
+            accuracy: acc,
+            precision: fine && acc > 0 && acc <= 100 ? 'fine' : 'coarse',
+            address: '',
+            provider: 'system',
+            at: Date.now()
+          });
+        },
+        (err) => {
+          const msg = String((err && err.message) || '');
+          let code = 'LOCATION_UNAVAILABLE';
+          if (/permission|denied|auth/i.test(msg)) code = 'PERMISSION_DENIED';
+          else if (/timeout/i.test(msg)) code = 'LOCATION_TIMEOUT';
+          else if (/disabled|provider|location/i.test(msg)) code = 'LOCATION_DISABLED';
+          finish({ ok: false, error: code, message: msg });
+        },
+        { provider: 'system', timeout: timeoutMs, enableHighAccuracy: true, geocode: false }
+      );
+    } catch (e) {
+      finish({ ok: false, error: 'LOCATION_UNAVAILABLE', message: String((e && e.message) || e) });
+    }
+  });
+}
+
 export function diagnostics() {
   if (!isAndroid()) return { android: false };
   return {

@@ -115,7 +115,41 @@
           v-model="place"
           placeholder="例如：学校操场"
           placeholder-class="ph"
+          @input="onPlaceInput"
         />
+        <view class="loc-actions">
+          <view class="loc-btn" :class="{ 'loc-btn-busy': locating }" @click="useCurrentLocation">
+            <text>{{ locating ? '定位中…' : '使用当前位置' }}</text>
+          </view>
+          <text v-if="placeSource === 'gps' && place" class="loc-tag">来自当前位置</text>
+        </view>
+        <text class="privacy-note">{{ privacyText }}</text>
+        <view v-if="gpsCandidate" class="gps-card">
+          <text class="gps-title">当前位置候选（{{ gpsCandidate.precisionText }}）</text>
+          <text class="gps-label">{{ gpsCandidate.label }}</text>
+          <text class="gps-sub">精度约 {{ gpsCandidate.accuracyText }}；只作候选，不覆盖你手填或选中的地点，也不保存轨迹。</text>
+          <view class="gps-actions">
+            <view class="gps-use" @click="applyGpsCandidate"><text>填入地点</text></view>
+            <view class="gps-ignore" @click="clearGpsCandidate"><text>忽略</text></view>
+          </view>
+        </view>
+        <view v-if="locNotice" class="loc-notice" :class="{ bad: locNoticeBad }">
+          <text>{{ locNotice }}</text>
+        </view>
+        <view v-if="commonPlaces.length" class="common-wrap">
+          <text class="common-label">常用地点</text>
+          <view class="chips">
+            <view
+              v-for="p in commonPlaces"
+              :key="p"
+              class="chip loc-chip"
+              :class="{ 'chip-on': place === p }"
+              @click="pickCommonPlace(p)"
+            >
+              <text>{{ p }}</text>
+            </view>
+          </view>
+        </view>
       </view>
 
       <view class="field" v-if="dueDate && dueTime">
@@ -160,6 +194,7 @@
 import * as store from '../../common/store/todo-store.js';
 import * as lexiconStore from '../../common/store/lexicon-store.js';
 import * as parseApi from '../../common/agent/todo-parse-api.js';
+import * as geo from '../../common/location/current.js';
 import { statusBarHeight, toast } from '../../common/ui.js';
 import * as native from '../../common/native/android.js';
 
@@ -189,6 +224,13 @@ export default {
       dueDate: '',
       dueTime: '',
       place: '',
+      placeSource: '',
+      privacyText: geo.PRIVACY_TEXT,
+      locating: false,
+      locNotice: '',
+      locNoticeBad: false,
+      gpsCandidate: null,
+      commonPlaces: [],
       remind: 'notify',
       mode: 'daily',
       today: '',
@@ -220,6 +262,12 @@ export default {
   },
   onLoad(query) {
     store.init();
+    try { lexiconStore.init(); } catch (e) {}
+    this.commonPlaces = geo.collectCommonPlaces({
+      lexiconEntries: lexiconStore.state.lexicon.entries,
+      recentTodos: store.state.todos,
+      defaults: geo.DEFAULT_COMMON_PLACES
+    });
     const d = new Date();
     this.today = d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate());
 
@@ -233,6 +281,7 @@ export default {
     this.title = t.title || '';
     this.note = t.note || '';
     this.place = t.place || '';
+    this.placeSource = this.place ? 'saved' : '';
     this.remind = t.remind || 'notify';
     this.mode = t.mode === 'compact' ? 'compact' : 'daily';
     if (t.dueAt) {
@@ -254,6 +303,74 @@ export default {
       this.dueDate = draft.dueDate || '';
       this.dueTime = draft.dueTime || '';
       this.place = draft.place || '';
+      this.placeSource = this.place ? 'parsed' : '';
+    },
+    onPlaceInput(e) {
+      const val = String((e && e.detail && e.detail.value !== undefined) ? e.detail.value : (this.place || ''));
+      this.placeSource = val.trim() ? 'manual' : '';
+      if (val.trim()) this.locNotice = '';
+    },
+    pickCommonPlace(p) {
+      this.place = p;
+      this.placeSource = 'common';
+      this.locNotice = '已选择常用地点：' + p;
+      this.locNoticeBad = false;
+    },
+    applyGpsCandidate() {
+      if (!this.gpsCandidate) return;
+      this.place = this.gpsCandidate.label;
+      this.placeSource = 'gps';
+      this.locNotice = '已填入当前位置候选，可继续修改或改选常用地点。';
+      this.locNoticeBad = false;
+    },
+    clearGpsCandidate() {
+      if (this.placeSource === 'gps') {
+        this.place = '';
+        this.placeSource = '';
+      }
+      this.gpsCandidate = null;
+      this.locNotice = '';
+      this.locNoticeBad = false;
+    },
+    async useCurrentLocation() {
+      if (this.locating) return;
+      this.locating = true;
+      this.locNotice = '';
+      this.locNoticeBad = false;
+      let res;
+      try {
+        res = await geo.requestCurrentLocation({ native, timeoutMs: 15000 });
+      } catch (e) {
+        res = geo.normalizeResult({ ok: false, error: 'LOCATION_UNAVAILABLE', message: String((e && e.message) || e) });
+      }
+      this.locating = false;
+      if (!res || !res.ok) {
+        this.locNotice = (res && res.errorText) || geo.errorText('LOCATION_UNAVAILABLE');
+        this.locNoticeBad = true;
+        return;
+      }
+      this.gpsCandidate = {
+        label: res.label,
+        lat: res.lat,
+        lng: res.lng,
+        accuracy: res.accuracy,
+        precision: res.precision,
+        precisionText: res.precision === 'coarse' ? '大致位置' : '较精确位置',
+        accuracyText: res.accuracy ? Math.round(res.accuracy) + ' 米' : '精度未知',
+        address: res.address || '',
+        at: res.at
+      };
+      const merged = geo.applyGpsResult({ place: this.place, placeSource: this.placeSource, candidate: res });
+      this.place = merged.place;
+      this.placeSource = merged.placeSource;
+      if (merged.notice === 'candidate-only') {
+        this.locNotice = '已取到当前位置候选；你已填写或选择的地点保持不变，需要时可点候选里的「填入地点」。';
+      } else if (merged.notice === 'filled-coarse') {
+        this.locNotice = '已按大致位置填入地点候选，可继续修改或改选常用地点。';
+      } else {
+        this.locNotice = '已把当前位置作为地点候选填入，可继续修改或改选常用地点。';
+      }
+      this.locNoticeBad = false;
     },
     onParseFailure(res) {
       const reason = res && res.error ? String(res.error) : parseApi.fallbackText();
@@ -785,5 +902,98 @@ export default {
   font-size: 24rpx;
   color: #157a52;
   line-height: 1.5;
+}
+
+.loc-actions {
+  display: flex;
+  align-items: center;
+  margin-top: 16rpx;
+}
+.loc-btn {
+  padding: 12rpx 22rpx;
+  border-radius: 999rpx;
+  background: #e8f6ef;
+  color: #157a52;
+  font-size: 24rpx;
+}
+.loc-btn-busy {
+  opacity: 0.65;
+}
+.loc-tag {
+  margin-left: 16rpx;
+  font-size: 22rpx;
+  color: #157a52;
+}
+.privacy-note {
+  display: block;
+  margin-top: 14rpx;
+  font-size: 22rpx;
+  color: #8a8e92;
+  line-height: 1.5;
+}
+.gps-card {
+  margin-top: 16rpx;
+  padding: 18rpx 20rpx;
+  border-radius: 16rpx;
+  background: #f2f6f3;
+}
+.gps-title {
+  display: block;
+  font-size: 22rpx;
+  color: #157a52;
+}
+.gps-label {
+  display: block;
+  margin-top: 8rpx;
+  font-size: 28rpx;
+  color: #16181a;
+  font-weight: 600;
+}
+.gps-sub {
+  display: block;
+  margin-top: 8rpx;
+  font-size: 22rpx;
+  color: #6f7478;
+  line-height: 1.5;
+}
+.gps-actions {
+  display: flex;
+  align-items: center;
+  margin-top: 14rpx;
+}
+.gps-use {
+  padding: 10rpx 22rpx;
+  border-radius: 999rpx;
+  background: #157a52;
+  color: #ffffff;
+  font-size: 23rpx;
+}
+.gps-ignore {
+  margin-left: 20rpx;
+  padding: 10rpx 12rpx;
+  font-size: 23rpx;
+  color: #8a8e92;
+}
+.loc-notice {
+  margin-top: 14rpx;
+  font-size: 23rpx;
+  color: #157a52;
+  line-height: 1.5;
+}
+.loc-notice.bad {
+  color: #a34b33;
+}
+.common-wrap {
+  margin-top: 18rpx;
+}
+.common-label {
+  display: block;
+  margin-bottom: 10rpx;
+  font-size: 22rpx;
+  color: #8a8e92;
+}
+.loc-chip {
+  margin-right: 12rpx;
+  margin-bottom: 12rpx;
 }
 </style>
