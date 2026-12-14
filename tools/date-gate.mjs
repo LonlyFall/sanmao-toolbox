@@ -215,11 +215,12 @@ function buildReport(rounds) {
   lines.push('- 数据集：`' + SET + '`');
   lines.push('- 用例数：32 条，' + ROUNDS + ' 轮；基准按每条 reference_now，时区 Asia/Shanghai');
   lines.push('- 判定：resolved_date / resolved_period / ambiguous 与 gold 完全一致；另按 v0.1.1 校验 overall_action / need_clarification / source / 默认当天标注 / 歧义澄清');
+  lines.push('- 统计口径：`异常(!ok)` 只计 `result.ok === false` 的结果（请求异常或整体失败），clarify 不计入；它与 `降级` 可能重叠，单条是否通过以明细的映射/语义与 schema/降级列为准');
   lines.push('- 生成时间：' + new Date().toISOString());
   lines.push('');
   lines.push('## 轮次汇总');
   lines.push('');
-  lines.push('| 轮 | 映射通过 | 语义通过 | 日期不符 | 时段不符 | 歧义不符 | action | clarify | source | 默认未标 | 歧义未澄清 | schema失败 | 降级 | 错误 | p50 |');
+  lines.push('| 轮 | 映射通过 | 语义通过 | 日期不符 | 时段不符 | 歧义不符 | action | clarify | source | 默认未标 | 歧义未澄清 | schema失败 | 降级 | 异常(!ok) | p50 |');
   lines.push('| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
   for (const r of rounds) {
     lines.push(
@@ -303,7 +304,7 @@ async function main() {
       '[date-gate] 第 ' + i + ' 轮：映射 ' + summary.mappingPass + '/' + summary.total +
       '，语义 ' + summary.semanticsPass + '/' + summary.total +
       '，schema 失败 ' + summary.schemaFail + '，降级 ' + summary.degraded +
-      '，错误 ' + summary.errors
+      '，异常(!ok) ' + summary.errors
     );
   }
   const report = buildReport(rounds);

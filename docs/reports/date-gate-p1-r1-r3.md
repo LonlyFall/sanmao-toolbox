@@ -6,11 +6,12 @@
 - 数据集：`C:\Users\user\OpenBot\Shared\sanmao-issue10-p1\date-evalset-v0.1.1.jsonl`
 - 用例数：32 条，3 轮；基准按每条 reference_now，时区 Asia/Shanghai
 - 判定：resolved_date / resolved_period / ambiguous 与 gold 完全一致；另按 v0.1.1 校验 overall_action / need_clarification / source / 默认当天标注 / 歧义澄清
+- 统计口径：`异常(!ok)` 只计 `result.ok === false` 的结果（请求异常或整体失败），clarify 不计入；它与 `降级` 可能重叠，单条是否通过以明细的映射/语义与 schema/降级列为准
 - 生成时间：2026-12-14T08:59:27.560Z
 
 ## 轮次汇总
 
-| 轮 | 映射通过 | 语义通过 | 日期不符 | 时段不符 | 歧义不符 | action | clarify | source | 默认未标 | 歧义未澄清 | schema失败 | 降级 | 错误 | p50 |
+| 轮 | 映射通过 | 语义通过 | 日期不符 | 时段不符 | 歧义不符 | action | clarify | source | 默认未标 | 歧义未澄清 | schema失败 | 降级 | 异常(!ok) | p50 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 1 | 32/32（100.0%） | 32/32 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 5515 ms |
 | 2 | 32/32（100.0%） | 32/32 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 5732 ms |
