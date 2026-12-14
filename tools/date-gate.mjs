@@ -1,7 +1,7 @@
 /**
  * #10 P1 日期专项门禁
  * ------------------------------------------------------------------
- * 读取日期专项集（默认 Shared/sanmao-issue10-p1/date-evalset-v0.1.jsonl），
+ * 读取日期专项集（默认 Shared/sanmao-issue10-p1/date-evalset-v0.1.1.jsonl），
  * 每条按 gold.reference_now 的日期跑一次 agent.suggest，比较代码 resolver：
  *   resolved_date / resolved_period / ambiguous 必须与 gold 一致。
  *
