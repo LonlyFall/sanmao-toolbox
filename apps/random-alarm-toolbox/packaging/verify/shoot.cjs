@@ -30,6 +30,7 @@ window.MMBoxNative = {
     function ok(o) { o = o || {}; o.ok = true; return JSON.stringify(o); }
     switch (method) {
       case 'info': return ok({ sdk: 34, brand: 'vivo', model: 'V2309A', os: '14', pkg: 'com.sanmao.toolbox' });
+      case 'netinfo': return ok({ addresses: ['192.168.1.23', '100.64.0.10'] });
       case 'perm': return ok({ value: true });
       case 'schedule': return ok({ mode: 'exact-idle' });
       default: return ok();

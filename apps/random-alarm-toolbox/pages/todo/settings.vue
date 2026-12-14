@@ -8,6 +8,21 @@
       <view class="top-side right"></view>
     </view>
 
+    <view class="card summary">
+      <view class="field">
+        <text class="label">本机地址（手机）</text>
+        <text class="value mono">{{ localText }}</text>
+        <text class="hint">用来确认手机和电脑在同一 Wi-Fi；这不是电脑地址。</text>
+      </view>
+      <view class="field last">
+        <text class="label">当前连接</text>
+        <text class="value mono">模型 {{ modelAddr }}</text>
+        <text class="value mono">网关 {{ gatewayAddr }}</text>
+        <text v-if="tailscale" class="hint ok-hint">正在使用 Tailscale 固定地址，换 Wi-Fi 后一般不用改。</text>
+        <text v-else class="hint">局域网地址可能随 DHCP 变化；换网络后先做一次连通性自检。</text>
+      </view>
+    </view>
+
     <view class="card">
       <view class="field">
         <text class="label">模型服务</text>
@@ -46,7 +61,7 @@
 
     <view class="actions">
       <view class="test-btn" @click="test">
-        <text>{{ testing ? '测试中…' : '测试连接' }}</text>
+        <text>{{ testing ? '自检中…' : '连通性自检' }}</text>
       </view>
       <view class="save-btn" @click="save">
         <text>保存</text>
@@ -57,6 +72,52 @@
       <text>{{ result.text }}</text>
     </view>
 
+    <view v-if="probe" class="probe" :class="{ bad: !probe.ok }">
+      <view class="probe-head">
+        <text class="probe-title">{{ probe.headline }}</text>
+        <text class="probe-sub">{{ probe.model.latencyMs || 0 }} / {{ probe.gateway.latencyMs || 0 }} ms</text>
+      </view>
+
+      <view class="probe-row">
+        <text class="probe-name">模型 1234</text>
+        <text class="probe-status" :class="{ good: probe.model.kind === 'ok' }">{{ connStatus(probe.model) }}</text>
+      </view>
+      <text class="probe-detail">{{ probe.model.detail }}</text>
+
+      <view class="probe-row">
+        <text class="probe-name">工具网关 7801</text>
+        <text class="probe-status" :class="{ good: probe.gateway.kind === 'ok' }">{{ connStatus(probe.gateway) }}</text>
+      </view>
+      <text class="probe-detail">{{ probe.gateway.detail }}</text>
+
+      <text class="advice">{{ probe.advice }}</text>
+
+      <view v-if="probe.suggestion" class="suggest" @click="applySuggestion">
+        <text>使用建议地址：{{ probe.suggestion.label }}</text>
+      </view>
+    </view>
+
+    <view class="guide">
+      <text class="guide-title">电脑 IP 变了？用 Tailscale 固定地址</text>
+      <view class="guide-step">
+        <text class="guide-no">1</text>
+        <text class="guide-text">电脑和手机都安装 Tailscale，登录同一账号。</text>
+      </view>
+      <view class="guide-step">
+        <text class="guide-no">2</text>
+        <text class="guide-text">电脑上运行 tailscale ip -4，得到 100.x.x.x 地址。</text>
+      </view>
+      <view class="guide-step">
+        <text class="guide-no">3</text>
+        <text class="guide-text">模型服务填 http://100.x.x.x:1234，工具网关填 http://100.x.x.x:7801。</text>
+      </view>
+      <view class="guide-step">
+        <text class="guide-no">4</text>
+        <text class="guide-text">100.x 地址不随校园网换 IP 变化，之后不用再改。</text>
+      </view>
+      <text class="guide-note">电脑局域网地址：Windows 运行 ipconfig，取「IPv4 地址」；Mac 在「系统设置 > 网络」查看。</text>
+    </view>
+
     <view class="safe-bottom"></view>
   </view>
 </template>
@@ -64,6 +125,8 @@
 <script>
 import * as store from '../../common/store/todo-store.js';
 import { getJSON } from '../../common/agent/http.js';
+import { hostPort, isTailscaleHost, runSelfCheck, statusText } from '../../common/agent/connectivity.js';
+import { netInfo } from '../../common/native/android.js';
 import { statusBarHeight, toast } from '../../common/ui.js';
 
 export default {
@@ -72,16 +135,44 @@ export default {
       statusBar: statusBarHeight(),
       form: { modelBase: '', modelName: '', gatewayBase: '', city: '' },
       testing: false,
-      result: null
+      result: null,
+      probe: null,
+      local: { ok: false, addresses: [] }
     };
+  },
+  computed: {
+    localText() {
+      if (this.local.addresses && this.local.addresses.length) return this.local.addresses.join('、');
+      return this.local.ok ? '未获取到，请确认已连接 Wi-Fi' : '预览环境，需在 Android 真机查看';
+    },
+    modelAddr() {
+      return hostPort(this.form.modelBase, 1234).text;
+    },
+    gatewayAddr() {
+      return hostPort(this.form.gatewayBase, 7801).text;
+    },
+    tailscale() {
+      return isTailscaleHost(hostPort(this.form.modelBase, 1234).host) ||
+        isTailscaleHost(hostPort(this.form.gatewayBase, 7801).host);
+    }
   },
   onLoad() {
     store.init();
     this.form = Object.assign({}, store.state.config);
+    this.loadLocal();
   },
   methods: {
+    connStatus: statusText,
     back() {
       uni.navigateBack({ delta: 1 });
+    },
+    loadLocal() {
+      try {
+        const n = netInfo();
+        this.local = n && n.ok ? n : { ok: false, addresses: [] };
+      } catch (e) {
+        this.local = { ok: false, addresses: [] };
+      }
     },
     check() {
       const f = this.form;
@@ -106,44 +197,37 @@ export default {
       this.back();
     },
     async test() {
+      if (this.testing) return;
       const err = this.check();
       if (err) {
         this.result = { ok: false, text: err };
+        this.probe = null;
         return;
       }
       this.testing = true;
       this.result = null;
-
+      this.probe = null;
       try {
-        const models = await getJSON(this.form.modelBase.trim().replace(/\/+$/, '') + '/v1/models', 8000);
-        const ids = (models && models.data ? models.data : []).map((m) => m.id);
-        if (!ids.length) {
-          this.result = { ok: false, text: '模型服务通了，但没返回模型列表' };
-          this.testing = false;
-          return;
-        }
-        const wanted = this.form.modelName.trim();
-        if (wanted && ids.indexOf(wanted) < 0) {
-          this.result = { ok: false, text: '连上了，但没有 ' + wanted + '，当前有：' + ids.join(', ') };
-          this.testing = false;
-          return;
-        }
-
-        const health = await getJSON(this.form.gatewayBase.trim().replace(/\/+$/, '') + '/health', 8000);
-        if (!health || !health.ok) {
-          this.result = { ok: false, text: '模型没问题，工具网关没响应' };
-          this.testing = false;
-          return;
-        }
-
-        this.result = {
-          ok: true,
-          text: '都通了 · 模型 ' + wanted + (health.fixture ? ' · 网关当前是 fixture 数据' : '')
-        };
+        const report = await runSelfCheck({
+          modelBase: this.form.modelBase.trim().replace(/\/+$/, ''),
+          modelName: this.form.modelName.trim(),
+          gatewayBase: this.form.gatewayBase.trim().replace(/\/+$/, ''),
+          get: getJSON,
+          timeoutMs: 8000
+        });
+        this.probe = report;
       } catch (e) {
-        this.result = { ok: false, text: '连不上：' + (e && e.message ? e.message : '网络错误') };
+        this.result = { ok: false, text: '自检失败：' + (e && e.message ? e.message : '网络错误') };
       }
       this.testing = false;
+    },
+    applySuggestion() {
+      const s = this.probe && this.probe.suggestion;
+      if (!s) return;
+      if (s.field === 'modelBase') this.form.modelBase = s.value;
+      if (s.field === 'gatewayBase') this.form.gatewayBase = s.value;
+      toast('已填入建议地址，正在重新自检');
+      this.test();
     }
   }
 };
@@ -187,6 +271,11 @@ export default {
   padding: 6rpx 24rpx;
 }
 
+.summary {
+  padding-top: 2rpx;
+  padding-bottom: 2rpx;
+}
+
 .field {
   padding: 24rpx 0 20rpx;
   border-bottom: 1rpx solid #f2efe9;
@@ -200,6 +289,14 @@ export default {
   font-size: 24rpx;
   color: #16181a;
   font-weight: 500;
+}
+
+.value {
+  display: block;
+  margin-top: 8rpx;
+  font-size: 24rpx;
+  color: #16181a;
+  word-break: break-all;
 }
 
 .input {
@@ -222,6 +319,10 @@ export default {
   font-size: 19rpx;
   color: #a8abae;
   line-height: 1.6;
+}
+
+.ok-hint {
+  color: #2e7d5b;
 }
 
 .actions {
@@ -276,5 +377,146 @@ export default {
 
 .result.bad text {
   color: #b4522a;
+}
+
+.probe {
+  margin-top: 20rpx;
+  padding: 22rpx;
+  border-radius: 20rpx;
+  background: #ffffff;
+  border: 1rpx solid #d6e9dd;
+}
+
+.probe.bad {
+  border-color: #f6d9c8;
+}
+
+.probe-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.probe-title {
+  font-size: 25rpx;
+  font-weight: 600;
+  color: #2e7d5b;
+}
+
+.probe.bad .probe-title {
+  color: #b4522a;
+}
+
+.probe-sub {
+  font-size: 18rpx;
+  color: #a8abae;
+}
+
+.probe-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 18rpx;
+}
+
+.probe-name {
+  font-size: 23rpx;
+  color: #16181a;
+  font-weight: 500;
+}
+
+.probe-status {
+  font-size: 19rpx;
+  color: #b4522a;
+  background: #fff4ec;
+  border-radius: 20rpx;
+  padding: 4rpx 14rpx;
+}
+
+.probe-status.good {
+  color: #2e7d5b;
+  background: #eef7f1;
+}
+
+.probe-detail {
+  display: block;
+  margin-top: 4rpx;
+  font-size: 19rpx;
+  color: #8a8e92;
+  line-height: 1.5;
+}
+
+.advice {
+  display: block;
+  margin-top: 18rpx;
+  padding: 16rpx 18rpx;
+  border-radius: 14rpx;
+  background: #f7f5f1;
+  font-size: 21rpx;
+  color: #16181a;
+  line-height: 1.65;
+}
+
+.suggest {
+  margin-top: 14rpx;
+  padding: 16rpx 18rpx;
+  border-radius: 14rpx;
+  background: #eef7f1;
+  border: 1rpx solid #d6e9dd;
+}
+
+.suggest text {
+  font-size: 21rpx;
+  color: #2e7d5b;
+  line-height: 1.55;
+}
+
+.guide {
+  margin-top: 22rpx;
+  padding: 24rpx 22rpx;
+  border-radius: 20rpx;
+  background: #ffffff;
+  border: 1rpx solid #edeae4;
+}
+
+.guide-title {
+  display: block;
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #16181a;
+}
+
+.guide-step {
+  display: flex;
+  align-items: flex-start;
+  margin-top: 14rpx;
+}
+
+.guide-no {
+  width: 32rpx;
+  height: 32rpx;
+  flex-shrink: 0;
+  margin-right: 10rpx;
+  border-radius: 50%;
+  background: #f3f1ec;
+  color: #6e7276;
+  font-size: 18rpx;
+  text-align: center;
+  line-height: 32rpx;
+}
+
+.guide-text {
+  flex: 1;
+  font-size: 20rpx;
+  color: #6e7276;
+  line-height: 1.6;
+}
+
+.guide-note {
+  display: block;
+  margin-top: 16rpx;
+  font-size: 18rpx;
+  color: #a8abae;
+  line-height: 1.6;
 }
 </style>

@@ -54,6 +54,15 @@ export function deviceInfo() {
   };
 }
 
+export function netInfo() {
+  const r = call('netinfo', {});
+  const list = Array.isArray(r.addresses) ? r.addresses : [];
+  return {
+    ok: !!r.ok,
+    addresses: list.map((x) => String(x || '')).filter(Boolean)
+  };
+}
+
 function perm(name) {
   const r = call('perm', { name });
   return !!r.value;

@@ -94,6 +94,8 @@ node tools\tool-gateway.mjs --port 7801 --fixture    # 固定 fixture，调试�
 
 健康检查：`GET http://127.0.0.1:7801/health` → `{"ok":true,...,"provider":"qweather"}`。
 
+手机端在「智能待办 → 设置（连接设置）」里可以看到手机当前局域网地址、模型与网关的主机端口，并点「连通性自检」。三类结果分别对应：连不上（地址旧了、端口没开、防火墙）、连上了但没模型（LM Studio 没加载模型或模型名不一致）、超时（不在同一网络、ACL 或地址失效）。换 IP 后按提示改地址，或改用 Tailscale 100.x 固定地址。
+
 ### 3.5 契约验收（打真模型）
 
 ```powershell
@@ -156,7 +158,10 @@ node tools\contract-test.mjs --base http://127.0.0.1:1234 --model qwen3.5-9b `
 | `Gradle not found` | 工具链换位置 | 设 `MMBOX_GRADLE` / `JAVA_HOME` / `ANDROID_HOME` |
 | `local.properties` 指向旧 SDK | 搬家后未重建 | 删掉后重跑构建脚本，会自动按 `ANDROID_HOME` 生成 |
 | 模型返回空内容、耗时暴涨 | 思考模式被重置 | 客户端已固定 `reasoning_effort: "none"`；若仍出现，查 LM Studio 是否加载了别的模型 |
-| 手机连不上模型 | 电脑 IP 变了（校园网 DHCP） | 用 Tailscale 固定地址，别用 `10.x` 直连 |
+| 设置页显示“连不上” | 电脑地址旧了、端口没开、服务没启动 | 设置页点「连通性自检」；电脑运行 `ipconfig` 或 `tailscale ip -4` 核对地址；启动 LM Studio 与 tool-gateway |
+| 设置页显示“连上了，但没模型” | LM Studio 没加载模型或模型名不一致 | 在 LM Studio 加载 `qwen3.5-9b`，确认 `/v1/models` 的 id 与设置页一致 |
+| 设置页显示“超时” | 手机和电脑不在同一网络、防火墙或 ACL 拦截 | 先连同一 Wi-Fi；电脑换 IP 后用 Tailscale `100.x` 固定地址；放行 1234 和 7801 |
+| 手机连不上模型 | 电脑 IP 变了（校园网 DHCP）或防火墙拦截 | 设置页先做「连通性自检」；长期方案用 Tailscale `100.x` 地址，别用 `10.x` 直连 |
 | `EADDRINUSE` | 端口被占 | 换端口：mock 用 `--port 18081`，网关用 `--port 7802` |
 | `syntax-check` 报 `.tmp` 文件错 | 临时编译缓存过期 | 删 `apps/random-alarm-toolbox/.tmp` 再跑 |
 | 契约报告"明细红、汇总绿" | 汇总口径与单条判定不同源 | 已修（#7），汇总一律由 `verdict` 统计 |

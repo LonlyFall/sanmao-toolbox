@@ -8,14 +8,20 @@ import android.os.Build;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.NetworkInterface;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.Enumeration;
+import java.util.LinkedHashSet;
 
 /**
  * JS <-> 原生 的唯一通道。
@@ -44,6 +50,8 @@ public class NativeBridge {
             switch (method) {
                 case "info":
                     return info();
+                case "netinfo":
+                    return netinfo();
                 case "perm":
                     return perm(p.optString("name"));
                 case "schedule": {
@@ -148,6 +156,32 @@ public class NativeBridge {
             } catch (Throwable ignored) {
                 o.put("version", "");
             }
+            return o.toString();
+        } catch (Throwable t) {
+            return err(String.valueOf(t));
+        }
+    }
+
+    private String netinfo() {
+        try {
+            JSONArray arr = new JSONArray();
+            LinkedHashSet<String> seen = new LinkedHashSet<>();
+            Enumeration<NetworkInterface> ifaces = NetworkInterface.getNetworkInterfaces();
+            while (ifaces != null && ifaces.hasMoreElements()) {
+                NetworkInterface ni = ifaces.nextElement();
+                if (ni == null || !ni.isUp() || ni.isLoopback()) continue;
+                Enumeration<InetAddress> addrs = ni.getInetAddresses();
+                while (addrs.hasMoreElements()) {
+                    InetAddress a = addrs.nextElement();
+                    if (!(a instanceof Inet4Address) || a.isLoopbackAddress()) continue;
+                    String ip = a.getHostAddress();
+                    if (ip == null || ip.startsWith("127.") || !seen.add(ip)) continue;
+                    arr.put(ip);
+                }
+            }
+            JSONObject o = new JSONObject();
+            o.put("ok", true);
+            o.put("addresses", arr);
             return o.toString();
         } catch (Throwable t) {
             return err(String.valueOf(t));

@@ -97,6 +97,10 @@ export function deviceInfo() {
   };
 }
 
+export function netInfo() {
+  return { ok: false, addresses: [] };
+}
+
 /** 新版 Android 的权限查询：已授权返回 true */
 function checkSelfPermission(perm) {
   try {

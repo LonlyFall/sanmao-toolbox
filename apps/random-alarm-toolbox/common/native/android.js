@@ -16,6 +16,7 @@ const impl = useShell ? shellImpl : plusImpl;
 export const isAndroid = (...a) => impl.isAndroid(...a);
 export const sdkInt = (...a) => impl.sdkInt(...a);
 export const deviceInfo = (...a) => impl.deviceInfo(...a);
+export const netInfo = (...a) => impl.netInfo(...a);
 
 export const hasNotificationPermission = (...a) => impl.hasNotificationPermission(...a);
 export const canScheduleExact = (...a) => impl.canScheduleExact(...a);

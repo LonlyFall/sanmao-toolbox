@@ -64,14 +64,14 @@ function nativeRequest(method, url, payload, timeoutMs) {
   });
 }
 
-function uniRequest(method, url, payload) {
+function uniRequest(method, url, payload, timeoutMs = 60000) {
   return new Promise((resolve, reject) => {
     uni.request({
       url,
       method,
       header: { 'Content-Type': 'application/json' },
       data: payload,
-      timeout: 60000,
+      timeout: timeoutMs,
       success(res) {
         if (res.statusCode >= 200 && res.statusCode < 300) resolve(res.data);
         else reject(Object.assign(new Error('HTTP ' + res.statusCode), { status: res.statusCode, body: res.data }));
@@ -93,7 +93,7 @@ export function requestJSON(method, url, payload, timeoutMs = 60000) {
       /* 落到 uni.request */
     }
   }
-  return uniRequest(method, url, payload);
+  return uniRequest(method, url, payload, timeoutMs);
 }
 
 export function postJSON(url, payload, timeoutMs = 60000) {
