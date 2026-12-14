@@ -30,14 +30,18 @@
           auto-height
           :disabled="parsing"
         />
-        <view class="quick-meta">
-          <text class="hint">只识别事项、时间和地点；识别后直接建待办并自动生成建议，提醒方式沿用表单里的设置。</text>
+        <text class="hint quick-hint">只识别事项、时间和地点；识别后直接建待办并自动生成建议，提醒方式沿用表单里的设置。</text>
+
+        <view class="quick-bar">
+          <view class="mode-line" @click="mode = mode === 'daily' ? 'compact' : 'daily'">
+            <view class="mode-dot" :class="{ 'mode-dot-compact': mode === 'compact' }"></view>
+            <text class="mode-name">{{ mode === 'compact' ? '简洁格式' : '日常格式' }}</text>
+            <text class="mode-tap">点此切换</text>
+          </view>
           <text class="quick-count">{{ rawLen }}/500</text>
         </view>
+
         <view class="quick-actions">
-          <view class="mode-switch" @click="mode = mode === 'daily' ? 'compact' : 'daily'">
-            <text class="mode-switch-text">{{ mode === 'compact' ? '简洁' : '日常' }}</text>
-          </view>
           <view class="parse-btn" :class="{ 'parse-btn-off': parsing || !rawText.trim() }" @click="runParse">
             <text>{{ parsing ? '识别中…' : '识别并创建' }}</text>
           </view>
@@ -710,20 +714,45 @@ export default {
   line-height: 1.5;
 }
 
-.mode-switch {
-  height: 56rpx;
-  padding: 0 24rpx;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 28rpx;
-  background: #eceae5;
+.quick-hint {
+  display: block;
+  margin-top: 10rpx;
 }
 
-.mode-switch-text {
-  font-size: 22rpx;
-  color: #157a52;
-  font-weight: 600;
+.quick-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 18rpx;
+}
+
+.mode-line {
+  display: flex;
+  align-items: center;
+  padding: 6rpx 0;
+}
+
+.mode-dot {
+  width: 14rpx;
+  height: 14rpx;
+  border-radius: 50%;
+  background: #157a52;
+  margin-right: 10rpx;
+}
+
+.mode-dot-compact {
+  background: #c58a2e;
+}
+
+.mode-name {
+  font-size: 23rpx;
+  color: #16181a;
+}
+
+.mode-tap {
+  font-size: 21rpx;
+  color: #b0b2b4;
+  margin-left: 10rpx;
 }
 
 .chips {
@@ -874,7 +903,8 @@ export default {
 }
 
 .parse-btn {
-  height: 80rpx;
+  flex: 1;
+  height: 84rpx;
   padding: 0 40rpx;
   border-radius: 40rpx;
   background: #157a52;
