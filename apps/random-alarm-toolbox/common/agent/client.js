@@ -7,6 +7,7 @@
 
 import { buildSystemPrompt, buildUserMessage, TOOLS, PROMPT_VERSION } from './prompt.js';
 import { sanitizeTimes, timesIn } from './times.js';
+import { classifyTodo } from './intent.js';
 
 export const AGENT_ERRORS = {
   MODEL_UNREACHABLE: 'MODEL_UNREACHABLE',
@@ -15,7 +16,6 @@ export const AGENT_ERRORS = {
   BAD_RESPONSE: 'BAD_RESPONSE',
   MAX_ROUNDS: 'MAX_ROUNDS',
   BAD_ARGS: 'BAD_ARGS',
-  NO_WEATHER_DATA: 'NO_WEATHER_DATA',
   NO_WEATHER_DATA: 'NO_WEATHER_DATA'
 };
 
@@ -65,7 +65,7 @@ export function createAgent(options) {
     content: buildSystemPrompt({ today, weekday, city, tz })
   };
 
-  async function callModel(messages) {
+  async function callModel(messages, toolChoice = 'auto') {
     let res;
     try {
       res = await postJSON(
@@ -74,11 +74,8 @@ export function createAgent(options) {
           model: modelName,
           messages,
           tools: TOOLS,
-          tool_choice: 'auto',
+          tool_choice: toolChoice,
           parallel_tool_calls: false,
-          // 强制关闭思考：LM Studio 的开关会被重载重置，
-          // 实测 reasoning_effort=none 能让 reasoning_tokens 归零
-          reasoning_effort: 'none',
           // 强制关闭思考：LM Studio 的开关会被重载重置，
           // 实测 reasoning_effort=none 能让 reasoning_tokens 归零
           reasoning_effort: 'none',
@@ -163,18 +160,58 @@ export function createAgent(options) {
       promptVersion: PROMPT_VERSION,
       model: modelName
     };
+    const plan = classifyTodo({ title: todo.title, note: todo.note, city, today });
+    trace.classification = plan;
+
     const payloads = [];
+    const notes = [];
+    let toolChoice = 'auto';
+    let prefetch = null;
+
+    if (plan.mode === 'indoor') {
+      toolChoice = 'none';
+      notes.push('系统判断：这是室内事项，不要调用任何工具，直接给出建议。');
+    } else if (plan.mode === 'outdoor') {
+      if (plan.date) {
+        const args = { city: plan.city, date: plan.date, need: plan.need };
+        const call = {
+          id: 'call_prefetch_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+          type: 'function',
+          function: { name: 'get_weather', arguments: JSON.stringify(args) }
+        };
+        const { entry, payload } = await callTool(call);
+        entry.forced = true;
+        trace.toolCalls.push(entry);
+        if (payload && payload.ok) payloads.push(payload);
+        trace.forcedWeather = true;
+        notes.push('系统已代查本次天气，结果在随后的工具消息里。直接使用该结果写建议，不要再调用 get_weather。');
+        toolChoice = 'none';
+        prefetch = { call, payload };
+      } else {
+        toolChoice = 'none';
+        notes.push('系统判断：该待办涉及户外活动，但日期超出可查询范围或无法确定（只能查今天起三天）。请直接说明查不到该日期的天气，不要编造，也不要调用工具。');
+      }
+    }
+
+    const systemContent = notes.length
+      ? systemMessage.content + '\n\n' + notes.join('\n')
+      : systemMessage.content;
     const messages = [
-      systemMessage,
+      { role: 'system', content: systemContent },
       { role: 'user', content: buildUserMessage({ title: todo.title, note: todo.note, mode: opts.mode }) }
     ];
+
+    if (prefetch) {
+      messages.push({ role: 'assistant', content: '', tool_calls: [prefetch.call] });
+      messages.push({ role: 'tool', tool_call_id: prefetch.call.id, content: JSON.stringify(prefetch.payload) });
+    }
 
     for (let round = 0; round < maxRounds; round += 1) {
       trace.rounds += 1;
 
       let choice;
       try {
-        choice = await callModel(messages);
+        choice = await callModel(messages, toolChoice);
       } catch (e) {
         trace.latencyMs = Date.now() - started;
         log('[agent] model failed', e.code, e.message);
@@ -207,7 +244,8 @@ export function createAgent(options) {
         // 没调过工具却给出天气数值或"已为您查询"——属于编造，宁可不显示
         if (!payloads.length && content) {
           const claimsWeather = /(℃|°C|％|%)/.test(content);
-          const claimsQueried = /(已为您查询|已查询|我已查|查到.*天气)/.test(content);
+          const claimsQueried = /(已为您查询|已查询|我已查|查到.*天气)/.test(content) &&
+            !/(没|未|无法|不能)(有|能)?查到/.test(content);
           if (claimsWeather || claimsQueried) {
             trace.latencyMs = Date.now() - started;
             trace.noDataClaim = true;
@@ -235,7 +273,7 @@ export function createAgent(options) {
         const tc = toolCalls[i];
         const { entry, payload } = await callTool(tc);
         trace.toolCalls.push(entry);
-        if (payload) payloads.push(payload);
+        if (payload && payload.ok) payloads.push(payload);
         messages.push({
           role: 'tool',
           tool_call_id: tc.id || `call_${trace.toolCalls.length}`,

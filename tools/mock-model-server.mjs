@@ -128,6 +128,9 @@ function completion(message, finish) {
 
 function finalText(todo, payload, city) {
   if (BEHAVIOR === 'vague') return '天气不错，适合出门，注意安全。';
+  if (payload && payload.ok === false) {
+    return '这次没能查到天气，先按原计划安排，出门前再看一眼天气。';
+  }
 
   const hourly = payload && Array.isArray(payload.hourly) ? payload.hourly : null;
   const missing = payload && Array.isArray(payload.missing) ? payload.missing : [];

@@ -1,0 +1,53 @@
+import { classifyTodo } from '../common/agent/intent.js';
+import { CASES, TODAY, CITY } from '../../../tools/fixtures.mjs';
+
+let pass = 0;
+let fail = 0;
+
+function check(name, cond, detail) {
+  if (cond) {
+    pass += 1;
+    console.log(`PASS  ${name}`);
+  } else {
+    fail += 1;
+    console.log(`FAIL  ${name}${detail === undefined ? '' : '  -> ' + JSON.stringify(detail)}`);
+  }
+}
+
+function run(title, note = '', city = CITY) {
+  return classifyTodo({ title, note, city, today: TODAY });
+}
+
+for (const c of CASES) {
+  const r = run(c.title);
+  const expected = c.needsWeather ? 'outdoor' : 'indoor';
+  check(`#${c.id} ${c.title} 分类为 ${expected}`, r.mode === expected, r);
+  if (c.needsWeather) {
+    check(`#${c.id} 日期为 ${c.expectDate}`, r.date === c.expectDate, r);
+  }
+}
+
+const hourly = run('明天早上跑 5 公里');
+check('早上跑步需要 hourly', hourly.need === 'hourly', hourly);
+const daily = run('周六去广州塔拍照');
+check('拍照默认 daily', daily.need === 'daily', daily);
+const defaultDate = run('去跑步');
+check('无日期默认今天', defaultDate.date === TODAY && defaultDate.dateSource === 'default', defaultDate);
+const nextWeek = run('下周一去爬山');
+check('下周超出可查范围', nextWeek.mode === 'outdoor' && !nextWeek.date && nextWeek.missing.includes('date_out_of_range'), nextWeek);
+const monthDay = run('12月11日洗车');
+check('12月11日可查', monthDay.date === '2026-12-11', monthDay);
+const monthDayFar = run('12月20日洗车');
+check('12月20日不可查', !monthDayFar.date && monthDayFar.missing.includes('date_out_of_range'), monthDayFar);
+const emptyCity = classifyTodo({ title: '明天洗车', city: '', today: TODAY });
+check('空城市回退广州', emptyCity.city === '广州' && emptyCity.cityDefaulted === true, emptyCity);
+const suffixCity = classifyTodo({ title: '明天洗车', city: '深圳市', today: TODAY });
+check('城市去掉市字', suffixCity.city === '深圳' && suffixCity.cityDefaulted === false, suffixCity);
+const noteOutdoor = run('整理资料', '下午出门跑步');
+check('补充说明也能识别户外', noteOutdoor.mode === 'outdoor', noteOutdoor);
+const empty = run('');
+check('空待办不误判', empty.mode === 'unknown', empty);
+
+console.log('');
+console.log(`PASS ${pass}   FAIL ${fail}`);
+process.exit(fail ? 1 : 0);
