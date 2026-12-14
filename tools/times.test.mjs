@@ -3,7 +3,7 @@
  *   node tools/times.test.mjs
  */
 
-import { sanitizeTimes, timesIn, halfDay } from '../apps/random-alarm-toolbox/common/agent/times.js';
+import { sanitizeTimes, timesIn, halfDay } from '../apps/random-alarm-toolbox/common/agent/llm/times.js';
 
 let pass = 0;
 let fail = 0;

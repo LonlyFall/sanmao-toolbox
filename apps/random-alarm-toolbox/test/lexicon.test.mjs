@@ -113,9 +113,9 @@ try {
   if (!(await waitReady())) throw new Error('网关没起来');
 
   const authStore = await import('../common/store/auth-store.js');
-  const auth = await import('../common/agent/auth.js');
-  const userApi = await import('../common/agent/user-api.js');
-  const lexApi = await import('../common/agent/lexicon-api.js');
+  const auth = await import('../common/agent/api/auth.js');
+  const userApi = await import('../common/agent/api/user-api.js');
+  const lexApi = await import('../common/agent/api/lexicon-api.js');
   const lexStore = await import('../common/store/lexicon-store.js');
 
   authStore.init();

@@ -6,7 +6,7 @@
  *   node tools/agent-loop.test.mjs
  */
 
-import { createAgent } from '../apps/random-alarm-toolbox/common/agent/client.js';
+import { createAgent } from '../apps/random-alarm-toolbox/common/agent/llm/client.js';
 
 const MODEL_BASE = process.env.MODEL_BASE || 'http://127.0.0.1:18080';
 const GATEWAY_BASE = process.env.GATEWAY_BASE || 'http://127.0.0.1:7801';

@@ -169,7 +169,7 @@
 <script>
 import * as store from '../../common/store/todo-store.js';
 import * as auth from '../../common/store/auth-store.js';
-import { verify, signOut } from '../../common/agent/auth.js';
+import { verify, signOut } from '../../common/agent/api/auth.js';
 import { getJSON } from '../../common/agent/http.js';
 import { hostPort, isTailscaleHost, runSelfCheck, statusText } from '../../common/agent/connectivity.js';
 import { netInfo } from '../../common/native/android.js';

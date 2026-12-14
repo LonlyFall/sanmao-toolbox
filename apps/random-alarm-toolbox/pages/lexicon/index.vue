@@ -149,7 +149,7 @@
 import * as todoStore from '../../common/store/todo-store.js';
 import * as auth from '../../common/store/auth-store.js';
 import * as lex from '../../common/store/lexicon-store.js';
-import { TYPES, validateEntry, parseTagsText, entryTypeLabel } from '../../common/agent/lexicon-api.js';
+import { TYPES, validateEntry, parseTagsText, entryTypeLabel } from '../../common/agent/api/lexicon-api.js';
 import { statusBarHeight, toast } from '../../common/ui.js';
 
 function emptyForm() {

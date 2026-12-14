@@ -3,7 +3,7 @@
  *   node test/advice.test.mjs
  */
 
-import { resolveTodoDate } from '../common/agent/date-resolver.js';
+import { resolveTodoDate } from '../common/agent/parse/date-resolver.js';
 import {
   SCHEMA_VERSION,
   parseAdvice,
@@ -13,7 +13,7 @@ import {
   clarifyText,
   dateAnchor,
   wrongDatesIn
-} from '../common/agent/advice.js';
+} from '../common/agent/llm/advice.js';
 
 const TODAY = '2026-12-10'; // 周四，与硬门禁基准一致
 

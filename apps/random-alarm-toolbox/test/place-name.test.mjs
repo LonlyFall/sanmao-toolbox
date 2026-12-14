@@ -3,7 +3,7 @@
  * node test/place-name.test.mjs
  */
 import { shortPlaceName, collectCommonPlaces } from '../common/location/current.js';
-import { buildUserMessage } from '../common/agent/prompt.js';
+import { buildUserMessage } from '../common/agent/llm/prompt.js';
 
 let pass = 0;
 let fail = 0;

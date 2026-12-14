@@ -11,8 +11,8 @@
  *   - 解析结果只是"预填草稿"，是否建单由页面在用户确认保存时决定。
  */
 
-import { postJSON } from './http.js';
-import { normalizeBase } from './connectivity.js';
+import { postJSON } from '../http.js';
+import { normalizeBase } from '../connectivity.js';
 
 export const SCHEMA_VERSION = 'todo-parse-v0.1';
 export const TIMEZONE = 'Asia/Shanghai';

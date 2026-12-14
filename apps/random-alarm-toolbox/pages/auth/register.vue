@@ -82,9 +82,9 @@
 <script>
 import * as store from '../../common/store/todo-store.js';
 import * as auth from '../../common/store/auth-store.js';
-import { signUp } from '../../common/agent/auth.js';
+import { signUp } from '../../common/agent/api/auth.js';
 import { hostPort } from '../../common/agent/connectivity.js';
-import { validatePhone, validateUsername, validatePassword } from '../../common/agent/user-api.js';
+import { validatePhone, validateUsername, validatePassword } from '../../common/agent/api/user-api.js';
 import { statusBarHeight, toast } from '../../common/ui.js';
 
 export default {

@@ -71,7 +71,7 @@
 <script>
 import * as store from '../../common/store/todo-store.js';
 import * as auth from '../../common/store/auth-store.js';
-import { signIn } from '../../common/agent/auth.js';
+import { signIn } from '../../common/agent/api/auth.js';
 import { hostPort } from '../../common/agent/connectivity.js';
 import { statusBarHeight, toast } from '../../common/ui.js';
 

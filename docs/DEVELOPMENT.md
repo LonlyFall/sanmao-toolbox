@@ -19,7 +19,10 @@
 ```
 sanmao-toolbox/
 ├── apps/random-alarm-toolbox/      App 源码（uni-app）
-│   ├── common/agent/               提示词、客户端循环、时刻兜底
+│   ├── common/agent/llm/           提示词、客户端循环、时刻兜底、渲染切分
+│   ├── common/agent/parse/         日期归一、意图分类、一句话待办接口
+│   ├── common/agent/api/           用户、词库、知识库接口封装
+│   ├── common/agent/               http.js 与 connectivity.js（共享底层）
 │   ├── common/store/               本地存储（无后端）
 │   ├── common/native/              原生桥（shell=App 内，plus=HBuilderX）
 │   ├── pages/                      页面
@@ -116,9 +119,9 @@ node tools\tool-gateway.mjs --port 7801 --fixture    # 固定 fixture，调试�
 | 修改词条 | `POST /api/lexicon/entries/lx_<id>` | 带 `base_version`；实际有改动才把词条 `version` +1 |
 | 删除词条 | `DELETE /api/lexicon/entries/lx_<id>?base_version=...` | 删除后其他设备同步时消失 |
 
-每次增删改把词库版本 `lex-YYYY-MM-DD-NN` 递增；写入都带 `base_version` 做乐观锁，版本过期返回 `LEXICON_CONFLICT` 并附最新快照。词典上限 500 条或 64KB，超了返回 `LEXICON_TOO_LARGE`。旧 `/api/aliases` 保留为兼容层，读写同一份词典表。手机端封装在 `common/agent/lexicon-api.js` 与 `common/store/lexicon-store.js`。
+每次增删改把词库版本 `lex-YYYY-MM-DD-NN` 递增；写入都带 `base_version` 做乐观锁，版本过期返回 `LEXICON_CONFLICT` 并附最新快照。词典上限 500 条或 64KB，超了返回 `LEXICON_TOO_LARGE`。旧 `/api/aliases` 保留为兼容层，读写同一份词典表。手机端封装在 `common/agent/api/lexicon-api.js` 与 `common/store/lexicon-store.js`。
 
-「地点词典」下方是「知识库」入口（`pages/kb/index`）：登录后可查看自己的文档列表、上传纯文本文档、用一句话检索并查看出处（文档标题 + 段号 + 原文片段）。封装在 `common/agent/kb-api.js` 与 `common/store/kb-store.js`；服务端沿用现有接口，未改动：
+「地点词典」下方是「知识库」入口（`pages/kb/index`）：登录后可查看自己的文档列表、上传纯文本文档、用一句话检索并查看出处（文档标题 + 段号 + 原文片段）。封装在 `common/agent/api/kb-api.js` 与 `common/store/kb-store.js`；服务端沿用现有接口，未改动：
 
 | 操作 | 请求 | 说明 |
 | --- | --- | --- |
@@ -216,6 +219,20 @@ App 端入口在 `pages/todo/edit.vue`：新建时默认「一句话」，识别
 | `CHANGELOG.md` | 新增段落 |
 
 ---
+
+### 4.1 agent 目录分层（2026-12-14 重构）
+
+原先 `common/agent/` 平铺 14 个文件，职责混在一起；已按调用方向拆成三组 + 两个共享底层：
+
+| 目录 | 文件 | 职责 |
+| --- | --- | --- |
+| `agent/llm/` | prompt, client, advice, times, rich | 提示词、ReAct 循环、时刻兜底、加粗切分 |
+| `agent/parse/` | date-resolver, intent, todo-parse-api | 中文日期/时刻归一、意图分类、一句话接口 |
+| `agent/api/` | auth, user-api, lexicon-api, kb-api | 后端接口封装（Bearer 会话） |
+| `agent/` | http.js, connectivity.js | 请求底座与连通性自检（被上面三组共用） |
+
+**依赖方向**：`llm → parse`（生成前先归一日期）、`api → http`；`parse` 不依赖 `llm`，避免循环。
+改名不影响构建：`packaging/build-apk.ps1` 整目录同步 `common/`，不写死文件名。
 
 ## 五、约定与禁忌
 

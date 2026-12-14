@@ -85,7 +85,7 @@ mem.set('mmbox_lexicon_v1', JSON.stringify({
   savedAt: Date.now()
 }));
 
-const parseApi = await import('../common/agent/todo-parse-api.js');
+const parseApi = await import('../common/agent/parse/todo-parse-api.js');
 const lexStore = await import('../common/store/lexicon-store.js');
 const REF = '2026-12-14T12:00:00+08:00';
 

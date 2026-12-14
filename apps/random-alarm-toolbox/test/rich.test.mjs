@@ -2,7 +2,7 @@
  * #13 建议正文分点与加粗渲染单测
  * node test/rich.test.mjs
  */
-import { parseRich, splitInlineBullets } from '../common/agent/rich.js';
+import { parseRich, splitInlineBullets } from '../common/agent/llm/rich.js';
 
 let pass = 0;
 let fail = 0;

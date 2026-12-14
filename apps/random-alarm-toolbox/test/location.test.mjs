@@ -6,8 +6,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as geo from '../common/location/current.js';
-import { buildUserMessage } from '../common/agent/prompt.js';
-import { createAgent } from '../common/agent/client.js';
+import { buildUserMessage } from '../common/agent/llm/prompt.js';
+import { createAgent } from '../common/agent/llm/client.js';
 import * as native from '../common/native/android.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));

@@ -92,9 +92,9 @@
 
 <script>
 import * as store from '../../common/store/todo-store.js';
-import { createAgent } from '../../common/agent/client.js';
+import { createAgent } from '../../common/agent/llm/client.js';
 import { postJSON } from '../../common/agent/http.js';
-import { parseRich } from '../../common/agent/rich.js';
+import { parseRich } from '../../common/agent/llm/rich.js';
 import { shortPlaceName } from '../../common/location/current.js';
 import { statusBarHeight, toast } from '../../common/ui.js';
 import * as native from '../../common/native/android.js';

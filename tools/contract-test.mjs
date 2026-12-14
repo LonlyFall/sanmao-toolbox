@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { CASES, TODAY, WEEKDAY, CITY, TZ, fixtureFor, fixtureNumbers, errorPayload } from './fixtures.mjs';
-import { sanitizeTimes, timesIn } from '../apps/random-alarm-toolbox/common/agent/times.js';
+import { sanitizeTimes, timesIn } from '../apps/random-alarm-toolbox/common/agent/llm/times.js';
 
 const args = process.argv.slice(2);
 const argOf = (name, fallback) => {
@@ -25,7 +25,7 @@ const argOf = (name, fallback) => {
 const PROMPT_ARG = argOf('--prompt', '');
 const PROMPT_PATH = PROMPT_ARG
   ? path.resolve(process.cwd(), PROMPT_ARG)
-  : fileURLToPath(new URL('../apps/random-alarm-toolbox/common/agent/prompt.js', import.meta.url));
+  : fileURLToPath(new URL('../apps/random-alarm-toolbox/common/agent/llm/prompt.js', import.meta.url));
 const {
   buildSystemPrompt,
   buildUserMessage,

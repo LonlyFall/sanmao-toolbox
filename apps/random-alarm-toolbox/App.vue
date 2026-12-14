@@ -2,7 +2,7 @@
 import * as store from './common/store/alarm-store.js';
 import * as todoStore from './common/store/todo-store.js';
 import * as auth from './common/store/auth-store.js';
-import { verify } from './common/agent/auth.js';
+import { verify } from './common/agent/api/auth.js';
 import * as native from './common/native/android.js';
 
 export default {

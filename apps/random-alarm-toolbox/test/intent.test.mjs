@@ -1,4 +1,4 @@
-import { classifyTodo } from '../common/agent/intent.js';
+import { classifyTodo } from '../common/agent/parse/intent.js';
 import { CASES, TODAY, CITY } from '../../../tools/fixtures.mjs';
 
 let pass = 0;

@@ -173,7 +173,7 @@
 import * as todoStore from '../../common/store/todo-store.js';
 import * as auth from '../../common/store/auth-store.js';
 import * as kb from '../../common/store/kb-store.js';
-import * as kbApi from '../../common/agent/kb-api.js';
+import * as kbApi from '../../common/agent/api/kb-api.js';
 import { statusBarHeight, toast } from '../../common/ui.js';
 
 function emptyForm() {

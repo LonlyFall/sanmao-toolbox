@@ -7,7 +7,7 @@
  * 会打印工具调用、模型回答，并检查回答里的天气数值是否都能在工具返回里找到。
  */
 
-import { createAgent } from '../apps/random-alarm-toolbox/common/agent/client.js';
+import { createAgent } from '../apps/random-alarm-toolbox/common/agent/llm/client.js';
 
 const args = process.argv.slice(2);
 const argOf = (n, d) => {

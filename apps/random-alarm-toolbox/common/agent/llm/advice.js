@@ -9,7 +9,7 @@
  *   B（灰度，默认关）：同样的锚点与校验，正文允许更口语（语气差异在提示词侧）
  */
 
-import { weekdayCn, addDays } from './date-resolver.js';
+import { weekdayCn, addDays } from '../parse/date-resolver.js';
 import { sanitizeTimes, timesIn } from './times.js';
 
 export const SCHEMA_VERSION = 'todo-advice-v0.1';

@@ -14,8 +14,8 @@
  */
 
 import { buildSystemPrompt, buildUserMessage, PROMPT_VERSION } from './prompt.js';
-import { classifyTodo } from './intent.js';
-import { resolveTodoDate, addDays } from './date-resolver.js';
+import { classifyTodo } from '../parse/intent.js';
+import { resolveTodoDate, addDays } from '../parse/date-resolver.js';
 import {
   ADVICE_SCHEMA,
   parseAdvice,

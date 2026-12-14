@@ -6,11 +6,11 @@
  *   - 网络错误区分「连不上」「超时」「服务端错误」
  *   - 登录后的接口带 Authorization: Bearer <token>
  *
- * 不在这里做状态保存；会话拼装见 common/agent/auth.js。
+ * 不在这里做状态保存；会话拼装见 common/agent/api/auth.js。
  */
 
-import { getJSON, postJSON, deleteJSON } from './http.js';
-import { normalizeBase } from './connectivity.js';
+import { getJSON, postJSON, deleteJSON } from '../http.js';
+import { normalizeBase } from '../connectivity.js';
 
 const DEFAULT_TIMEOUT = 10000;
 

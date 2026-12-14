@@ -12,7 +12,7 @@
  */
 
 import * as auth from './auth-store.js';
-import * as api from '../agent/kb-api.js';
+import * as api from '../agent/api/kb-api.js';
 
 const CACHE_KEY = 'mmbox_kb_v1';
 

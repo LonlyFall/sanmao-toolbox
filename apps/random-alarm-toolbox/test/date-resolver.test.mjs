@@ -5,7 +5,7 @@
  *   node test/date-resolver.test.mjs
  */
 
-import { resolveTodoDate, extractExpression, weekdayCn, dateTable } from '../common/agent/date-resolver.js';
+import { resolveTodoDate, extractExpression, weekdayCn, dateTable } from '../common/agent/parse/date-resolver.js';
 
 const TODAY = '2026-12-14';
 

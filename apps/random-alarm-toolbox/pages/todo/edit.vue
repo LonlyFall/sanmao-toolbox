@@ -206,7 +206,7 @@
 <script>
 import * as store from '../../common/store/todo-store.js';
 import * as lexiconStore from '../../common/store/lexicon-store.js';
-import * as parseApi from '../../common/agent/todo-parse-api.js';
+import * as parseApi from '../../common/agent/parse/todo-parse-api.js';
 import * as geo from '../../common/location/current.js';
 import { statusBarHeight, toast } from '../../common/ui.js';
 import * as native from '../../common/native/android.js';

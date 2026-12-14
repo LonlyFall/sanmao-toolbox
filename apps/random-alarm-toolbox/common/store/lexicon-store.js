@@ -12,7 +12,7 @@
  */
 
 import * as auth from './auth-store.js';
-import * as api from '../agent/lexicon-api.js';
+import * as api from '../agent/api/lexicon-api.js';
 
 const CACHE_KEY = 'mmbox_lexicon_v1';
 

@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { CASES, TODAY, CITY, TZ, fixtureFor, fixtureNumbers, errorPayload } from './fixtures.mjs';
-import { timesIn } from '../apps/random-alarm-toolbox/common/agent/times.js';
-import { createAgent } from '../apps/random-alarm-toolbox/common/agent/client.js';
-import { PROMPT_VERSION } from '../apps/random-alarm-toolbox/common/agent/prompt.js';
+import { timesIn } from '../apps/random-alarm-toolbox/common/agent/llm/times.js';
+import { createAgent } from '../apps/random-alarm-toolbox/common/agent/llm/client.js';
+import { PROMPT_VERSION } from '../apps/random-alarm-toolbox/common/agent/llm/prompt.js';
 
 const args = process.argv.slice(2);
 const argOf = (name, fallback) => {

@@ -32,7 +32,7 @@ function check(name, cond, detail) {
 
 const AUTH_KEY = 'mmbox_auth_v1';
 const auth = await import('../common/store/auth-store.js');
-const api = await import('../common/agent/user-api.js');
+const api = await import('../common/agent/api/user-api.js');
 
 auth.init();
 check('空存储时未登录', auth.state.status === 'anonymous' && !auth.isLoggedIn());

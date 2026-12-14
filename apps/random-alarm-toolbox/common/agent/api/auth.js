@@ -5,9 +5,9 @@
  * 页面只调这里的 signIn / signUp / verify / signOut。
  */
 
-import * as auth from '../store/auth-store.js';
+import * as auth from '../../store/auth-store.js';
 import * as api from './user-api.js';
-import { clearLocal as clearKbCache } from '../store/kb-store.js';
+import { clearLocal as clearKbCache } from '../../store/kb-store.js';
 
 function clearCacheOnSwitch(prevOwner) {
   const next = auth.state.user && auth.state.user.id ? auth.state.user.id : null;

@@ -109,8 +109,8 @@ try {
   if (!(await waitReady())) throw new Error('网关没起来');
 
   const authStore = await import('../common/store/auth-store.js');
-  const auth = await import('../common/agent/auth.js');
-  const api = await import('../common/agent/user-api.js');
+  const auth = await import('../common/agent/api/auth.js');
+  const api = await import('../common/agent/api/user-api.js');
 
   authStore.init();
 
