@@ -26,7 +26,10 @@ const BASE = argOf('--base', 'http://127.0.0.1:1234').replace(/\/+$/, '');
 const MODEL = argOf('--model', 'qwen3.5-9b');
 const ROUNDS = Math.max(1, Number(argOf('--rounds', '3')) || 3);
 const TIMEOUT = Number(argOf('--timeout', '60000')) || 60000;
-const SET = argOf('--set', 'C:\\Users\\user\\OpenBot\\Shared\\sanmao-issue10-p1\\date-evalset-v0.1.1.jsonl');
+const SHARED_DIR = process.env.OPENBOT_SHARED || '';
+const SET = argOf('--set', SHARED_DIR
+  ? SHARED_DIR + '/sanmao-issue10-p1/date-evalset-v0.1.1.jsonl'
+  : path.join('docs', 'reports', 'date-evalset-v0.1.1.jsonl'));
 const OUT = argOf('--out', path.join('docs', 'reports', 'date-gate-p1.md'));
 const WEEKDAYS = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
 const CITY = '广州';

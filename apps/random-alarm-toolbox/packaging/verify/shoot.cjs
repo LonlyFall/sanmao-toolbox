@@ -4,13 +4,27 @@ const path = require('path');
 const os = require('os');
 const http = require('http');
 const fs = require('fs');
-const puppeteer = require('C:/Users/user/.workbuddy/binaries/node/workspace/node_modules/puppeteer-core');
+let puppeteer;
+try {
+  puppeteer = require('puppeteer-core');
+} catch (e) {
+  // 本机没装依赖时回落到工作区里的副本；路径可用 PUPPETEER_CORE 覆盖
+  const fallback = require('os').homedir()
+    + '/.workbuddy/binaries/node/workspace/node_modules/puppeteer-core';
+  puppeteer = require(process.env.PUPPETEER_CORE || fallback);
+}
 
 const ROOT = path.resolve(__dirname, '../h5/dist/build/h5');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript', '.css': 'text/css', '.json': 'application/json' };
 
 const server = http.createServer((req, res) => {
   const url = decodeURIComponent(req.url.split('?')[0]);
+  // 浏览器会自己来要 favicon；H5 构建没有这个文件，回 204 免得污染错误清单
+  if (url === '/favicon.ico') {
+    res.writeHead(204);
+    res.end();
+    return;
+  }
   const file = path.join(ROOT, url === '/' ? 'index.html' : url);
   fs.readFile(file, (err, buf) => {
     if (err) {
@@ -93,6 +107,11 @@ window.MMBoxNative = {
     res.end(JSON.stringify(obj));
   };
   const authServer = http.createServer((req, res) => {
+    if (req.url.split('?')[0] === '/favicon.ico') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');

@@ -32,7 +32,10 @@ const ROOT = path.resolve(HERE, '..');
 const PORT = 7807;
 const BASE = 'http://127.0.0.1:' + PORT;
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'mmbox-parse-'));
-const SHARED_SCHEMA = 'C:/Users/user/OpenBot/Shared/sanmao-issue14-prep/schema-v0.1.json';
+// 外部共享目录通过 OPENBOT_SHARED 指定；未设置时用仓库内副本
+const SHARED_SCHEMA = process.env.OPENBOT_SHARED
+  ? process.env.OPENBOT_SHARED + '/sanmao-issue14-prep/schema-v0.1.json'
+  : 'tools/schemas/todo-parse-v0.1.json';
 
 let pass = 0;
 let fail = 0;

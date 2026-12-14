@@ -3,7 +3,7 @@
 - 目标服务：`http://127.0.0.1:1234`
 - 模型名：`qwen3.5-9b`
 - 提示词版本：`1.8.0`
-- 数据集：`C:\Users\user\OpenBot\Shared\sanmao-issue10-p1\date-evalset-v0.1.1.jsonl`
+- 数据集：`%OPENBOT_SHARED%\sanmao-issue10-p1\date-evalset-v0.1.1.jsonl`
 - 用例数：32 条，3 轮；基准按每条 reference_now，时区 Asia/Shanghai
 - 判定：resolved_date / resolved_period / ambiguous 与 gold 完全一致；另按 v0.1.1 校验 overall_action / need_clarification / source / 默认当天标注 / 歧义澄清
 - 统计口径：`异常(!ok)` 只计 `result.ok === false` 的结果（请求异常或整体失败），clarify 不计入；它与 `降级` 可能重叠，单条是否通过以明细的映射/语义与 schema/降级列为准

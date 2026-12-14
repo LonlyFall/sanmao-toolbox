@@ -153,7 +153,7 @@ node tools\contract-test.mjs --base http://127.0.0.1:1234 --model qwen3.5-9b `
 
 ### 3.6 一句话待办解析（#14 联调）
 
-契约冻结在 `C:\Users\user\OpenBot\Shared\sanmao-issue14-prep\contract-v0.1.md`，成功响应严格对齐 `schema-v0.1.json`（仓库副本：`tools/schemas/todo-parse-v0.1.json`，测试会核对两者一致）。
+契约冻结在 `%OPENBOT_SHARED%\sanmao-issue14-prep\contract-v0.1.md`，成功响应严格对齐 `schema-v0.1.json`（仓库副本：`tools/schemas/todo-parse-v0.1.json`，测试会核对两者一致）。
 
 **端点**：`POST http://<电脑地址>:7801/v1/todo/parse`，由工具网关直接提供。成功是 schema 对象；失败是 `{ok:false,error:{code,message,retryable,details?}}`，HTTP 状态按契约 §8.2。服务端只读请求里的词库快照，不读 `data/users.db`。
 
@@ -233,6 +233,29 @@ App 端入口在 `pages/todo/edit.vue`：新建时默认「一句话」，识别
 
 **依赖方向**：`llm → parse`（生成前先归一日期）、`api → http`；`parse` 不依赖 `llm`，避免循环。
 改名不影响构建：`packaging/build-apk.ps1` 整目录同步 `common/`，不写死文件名。
+
+## 4.2 隐私与敏感信息（2026-12-14 审计）
+
+仓库当前为 **private**。审计结论与约定：
+
+| 项 | 状态 |
+| --- | --- |
+| 手机号 / 真实姓名 / 个人邮箱（文件内容） | 未出现 |
+| API Key（和风、高德、模型） | 未提交；`tools/env.local` 在 `.gitignore` |
+| 用户数据库 `data/users.db` | 未追踪，`data/` 已忽略 |
+| 课程资料 `model-side/` | 已忽略 |
+| 本机用户名路径 `C://Users//<name>` | 已改为环境变量（`OPENBOT_SHARED`、`PUPPETEER_CORE`） |
+| 真实 Tailscale 地址 | 已替换为示例段 `100.64.0.10` |
+
+**提交身份**：本仓库 `user.email` 设为 GitHub noreply
+（`<id>+<login>@users.noreply.github.com`），避免邮箱写进提交历史。
+
+> 历史遗留：2026-12-14 之前的 55 条提交仍带真实邮箱。仓库保持 private 即无暴露面；
+> 若要转 public，需先重写历史（`git filter-repo --mail-map`）或接受邮箱可见。
+> 同时在 GitHub 设置里开启 *Block command line pushes that expose my email*。
+
+**新增代码时**：不要提交 `env.local`、`data/`、`model-side/`、`.workbuddy/`；
+不要把本机绝对路径写进代码，用环境变量 + 仓库内回落。
 
 ## 五、约定与禁忌
 
