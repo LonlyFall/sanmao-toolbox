@@ -31,15 +31,15 @@
           :disabled="parsing"
         />
         <view class="quick-meta">
-          <text class="hint">只识别事项、时间和地点；提醒方式沿用表单里的设置。</text>
+          <text class="hint">只识别事项、时间和地点；识别后直接建待办并自动生成建议，提醒方式沿用表单里的设置。</text>
           <text class="quick-count">{{ rawLen }}/500</text>
         </view>
         <view class="quick-actions">
-          <view class="parse-btn" :class="{ 'parse-btn-off': parsing || !rawText.trim() }" @click="runParse">
-            <text>{{ parsing ? '识别中…' : '识别并预填' }}</text>
-          </view>
           <view class="form-link" @click="setEntryMode('form')">
             <text>直接填表单</text>
+          </view>
+          <view class="parse-btn" :class="{ 'parse-btn-off': parsing || !rawText.trim() }" @click="runParse">
+            <text>{{ parsing ? '识别中…' : '识别并创建' }}</text>
           </view>
         </view>
         <view v-if="quickNotice" class="quick-notice" :class="{ bad: quickNoticeBad }">
@@ -48,7 +48,7 @@
         <view v-if="clarifyQuestion" class="clarify-card">
           <text class="clarify-label">需要你补一句</text>
           <text class="clarify-q">{{ clarifyQuestion }}</text>
-          <text class="hint">改一下上面这句话，再点一次「识别并预填」；也可以切到表单手动补。</text>
+          <text class="hint">改一下上面这句话，再点一次「识别并创建」；也可以切到表单手动补。</text>
           <view v-if="draftPreview" class="draft-preview">
             <text>{{ draftPreview }}</text>
           </view>
@@ -118,10 +118,10 @@
           @input="onPlaceInput"
         />
         <view class="loc-actions">
+          <text v-if="placeSource === 'gps' && place" class="loc-tag">来自当前位置</text>
           <view class="loc-btn" :class="{ 'loc-btn-busy': locating }" @click="useCurrentLocation">
             <text>{{ locating ? '定位中…' : '使用当前位置' }}</text>
           </view>
-          <text v-if="placeSource === 'gps' && place" class="loc-tag">来自当前位置</text>
         </view>
         <text class="privacy-note">{{ privacyText }}</text>
         <view v-if="gpsCandidate" class="gps-card">
@@ -129,8 +129,8 @@
           <text class="gps-label">{{ gpsCandidate.label }}</text>
           <text class="gps-sub">精度约 {{ gpsCandidate.accuracyText }}；只作候选，不覆盖你手填或选中的地点，也不保存轨迹。</text>
           <view class="gps-actions">
-            <view class="gps-use" @click="applyGpsCandidate"><text>填入地点</text></view>
             <view class="gps-ignore" @click="clearGpsCandidate"><text>忽略</text></view>
+            <view class="gps-use" @click="applyGpsCandidate"><text>填入地点</text></view>
           </view>
         </view>
         <view v-if="locNotice" class="loc-notice" :class="{ bad: locNoticeBad }">
@@ -146,7 +146,7 @@
               :class="{ 'chip-on': place === p }"
               @click="pickCommonPlace(p)"
             >
-              <text>{{ p }}</text>
+              <text>{{ shortPlace(p) }}</text>
             </view>
           </view>
         </view>
@@ -294,6 +294,9 @@ export default {
     back() {
       uni.navigateBack({ delta: 1 });
     },
+    shortPlace(p) {
+      return geo.shortPlaceName(p);
+    },
     setEntryMode(mode) {
       if (mode === 'quick' && this.editId) return;
       this.entryMode = mode === 'form' ? 'form' : 'quick';
@@ -423,14 +426,8 @@ export default {
       const action = res.data.parse.overall_action;
       const draft = parseApi.mapParseToDraft(res.data);
       if (action === 'create') {
-        this.applyDraft(draft);
-        this.entryMode = 'form';
-        this.prefillNotice = draft.recognized.length
-          ? '已识别并预填：' + draft.recognized.join('、') + '。核对或修改后点右上角「保存」。'
-          : '已识别，核对或修改后点右上角「保存」。';
-        if (draft.dueDate && !draft.dueTime) {
-          this.prefillNotice += ' 日期有了但没听到具体时间，补一个时间或用「清除」去掉提醒。';
-        }
+        // 识别为 create 时直接建单、登记提醒并返回列表，由列表自动生成建议
+        this.createFromDraft(draft);
       } else if (action === 'clarify') {
         this.applyDraft(draft);
         this.clarifyQuestion = res.data.parse.time.clarification_question || '能再具体说一点吗？';
@@ -441,6 +438,45 @@ export default {
         this.clarifyQuestion = '';
         this.draftPreview = '';
       }
+    },
+    draftDueAt(date, time) {
+      if (!date || !time) return null;
+      const parts = String(date).split('-').map(Number);
+      const hm = String(time).split(':').map(Number);
+      if (parts.length !== 3 || hm.length !== 2 || parts.some((n) => !Number.isFinite(n)) || hm.some((n) => !Number.isFinite(n))) {
+        return null;
+      }
+      const d = new Date(parts[0], parts[1] - 1, parts[2], hm[0], hm[1], 0, 0);
+      const ms = d.getTime();
+      return ms > Date.now() ? ms : null;
+    },
+    createFromDraft(draft) {
+      const title = String((draft && draft.title) || '').trim();
+      if (!title) {
+        // 没识别出事项时退回表单，不建空待办
+        this.applyDraft(draft || {});
+        this.entryMode = 'form';
+        this.fallbackRaw = this.rawText;
+        this.fallbackNotice = '没听清要做什么，先手动填一下';
+        return;
+      }
+      const dueAt = this.draftDueAt(draft.dueDate, draft.dueTime);
+      const todo = store.add({
+        title,
+        note: '',
+        dueAt,
+        place: String(draft.place || '').trim(),
+        remind: this.remind,
+        mode: this.mode
+      });
+      this.syncReminder(todo);
+      if (dueAt && native.requestNotificationPermission) {
+        native.requestNotificationPermission().then((r) => {
+          if (!r || !r.ok) toast('没给通知权限，到点可能不会响');
+        });
+      }
+      if (todo) toast('已创建待办，正在生成建议');
+      uni.navigateBack({ delta: 1 });
     },
     onDate(e) {
       this.dueDate = e.detail.value;
@@ -608,12 +644,17 @@ export default {
 }
 
 .input {
+  width: 100%;
   height: 96rpx;
   background: #ffffff;
   border-radius: 18rpx;
   padding: 0 24rpx;
   font-size: 30rpx;
   color: #16181a;
+  box-sizing: border-box;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .area {
@@ -669,16 +710,23 @@ export default {
 
 .chips {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  row-gap: 12rpx;
 }
 
 .chip {
   height: 64rpx;
+  max-width: 100%;
+  box-sizing: border-box;
   padding: 0 28rpx;
   border-radius: 32rpx;
   background: #ffffff;
   display: flex;
   align-items: center;
+  flex-shrink: 0;
   margin-right: 16rpx;
+  margin-bottom: 12rpx;
   font-size: 26rpx;
   color: #8a8e92;
 }
@@ -803,6 +851,7 @@ export default {
 .quick-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   margin-top: 20rpx;
 }
 
@@ -824,7 +873,7 @@ export default {
 }
 
 .form-link {
-  margin-left: 24rpx;
+  margin-right: 24rpx;
   font-size: 24rpx;
   color: #8a8e92;
 }
@@ -907,6 +956,7 @@ export default {
 .loc-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   margin-top: 16rpx;
 }
 .loc-btn {
@@ -920,7 +970,7 @@ export default {
   opacity: 0.65;
 }
 .loc-tag {
-  margin-left: 16rpx;
+  margin-right: 16rpx;
   font-size: 22rpx;
   color: #157a52;
 }
@@ -959,6 +1009,7 @@ export default {
 .gps-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   margin-top: 14rpx;
 }
 .gps-use {
@@ -969,7 +1020,7 @@ export default {
   font-size: 23rpx;
 }
 .gps-ignore {
-  margin-left: 20rpx;
+  margin-right: 20rpx;
   padding: 10rpx 12rpx;
   font-size: 23rpx;
   color: #8a8e92;
@@ -993,7 +1044,16 @@ export default {
   color: #8a8e92;
 }
 .loc-chip {
+  max-width: 100%;
+  flex-shrink: 0;
   margin-right: 12rpx;
   margin-bottom: 12rpx;
+}
+.loc-chip text {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 </style>

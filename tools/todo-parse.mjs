@@ -306,7 +306,7 @@ export function buildSystemPrompt({ referenceNow, timezone, lexicon }) {
   lines.push('【item】value 是用户要做的动作短语，保留原文用词；时间表达、地点表达和“提前半小时提醒我/记得叫我”等提醒语不属于事项。status：动作明确为 ok；有多种意图或候选（含“还是”“或者”“顺便”两件事）为 ambiguous，value 保留原短语；只有时间/地点没有可识别的事为 missing，value=null；表情、寒暄、语气词、无意义文字、纯标点为 unrecognized，value=null。evidence 填原文里的事项片段，可为 null。');
   lines.push('');
   lines.push('【time】');
-  lines.push('- 有明确钟点时 status=ok：time_start 用 24 小时制 HH:mm（下午3点=15:00，晚上8点=20:00，8点半=08:30，9点15分=09:15）；“8点到9点”“14:00-16:00”同时填 time_start 和 time_end；单个时刻 time_end=null。');
+  lines.push('- 有明确钟点时 status=ok：time_start 用 24 小时制 HH:mm（下午3点=15:00，晚上8点=20:00，8点半=08:30，9点15分=09:15；中文数字钟点同样换算：早上八点/上午八点/早八/八点=08:00，下午两点=14:00，晚上八点=20:00，八点半=08:30，十点=10:00，十一点=11:00，十二点=12:00）；“8点到9点”“14:00-16:00”同时填 time_start 和 time_end；单个时刻 time_end=null。已经说出确定钟点（含“早八”“早上八点”这类说法）时直接 status=ok 并填好 time_start，不要再追问几点。');
   lines.push('- 只有模糊时段（早上/上午/中午/下午/晚上/傍晚/凌晨/清晨，或只说今晚/明晚/明早）没有具体钟点时：status=ambiguous，time_start/time_end=null，并在 clarification_question 追问几点；能确定的 date 仍要填（如“明天上午”的 date 是明天）。');
   lines.push('- 只有日期、没有时段和钟点（如“明天去银行”）：status=ok，date 填换算后的日期，time_start/time_end=null。');
   lines.push('- date 只有能唯一确定时才填 YYYY-MM-DD：今天/今晚=当天，明天/明早/明晚=+1 天，后天=+2 天，大后天/后儿个=+3 天，周X/星期X/礼拜X=下一个该星期几（同一天就是当天），下周一…=下一个自然周的周X；绝对日期按原文。周末、过两天、下周(不带星期)、下个月、月底、明年、等会、改天等不能落到具体日期：date=null，status=ambiguous，并澄清。');

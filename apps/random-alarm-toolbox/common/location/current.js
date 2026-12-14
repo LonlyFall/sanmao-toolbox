@@ -13,6 +13,21 @@ export const PRIVACY_TEXT = '定位仅在你主动使用“使用当前位置”
 
 export const DEFAULT_COMMON_PLACES = ['图书馆', '食堂', '公司', '宿舍', '家'];
 
+/**
+ * 列表/常用地点 chip 的短地点名：最多保留前两个短句，过长按字符截断并加省略号。
+ * 只用于展示；待办里保存的 place 和传给智能体的地点仍是完整释义。
+ */
+export function shortPlaceName(place, maxLen = 16) {
+  const raw = String(place === undefined || place === null ? '' : place).replace(/\s+/g, ' ').trim();
+  if (!raw) return '';
+  const limit = Number(maxLen) > 0 ? Math.floor(Number(maxLen)) : 16;
+  const clauses = raw.split(/[，,。；;！!？?\n]+/).map((s) => s.trim()).filter(Boolean);
+  let short = clauses.length ? clauses.slice(0, 2).join('，') : raw;
+  const chars = Array.from(short);
+  if (chars.length > limit) short = chars.slice(0, limit).join('') + '…';
+  return short;
+}
+
 export const LOCATION_ERROR_TEXT = {
   PERMISSION_DENIED: '没拿到定位权限，流程不会中断：请在下方手填地点，或选一个常用地点继续。',
   LOCATION_DISABLED: '系统定位已关闭，请到系统设置里开启定位；也可以先手填地点或选常用地点。',

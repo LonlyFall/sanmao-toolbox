@@ -197,7 +197,25 @@ async function main() {
     ['下午3点或5点开会', 'time_only', null, null, false],
     ['周三或周四去看牙', 'vague_date', null, null, true],
     ['周末去爬山', 'vague_date', null, null, true],
-    ['去图书馆还书', 'none', null, null, false]
+    ['去图书馆还书', 'none', null, null, false],
+    ['明天要早起，早八', 'date', '2026-12-15', '08:00', true],
+    ['明天要早起，早上八点', 'date', '2026-12-15', '08:00', true],
+    ['明天上午八点开会', 'date', '2026-12-15', '08:00', true],
+    ['明天早八点去图书馆', 'date', '2026-12-15', '08:00', true],
+    ['明天下午两点去图书馆', 'date', '2026-12-15', '14:00', true],
+    ['明天下午一点开会', 'date', '2026-12-15', '13:00', true],
+    ['明天晚上八点跑步', 'date', '2026-12-15', '20:00', true],
+    ['明天晚上八点半跑步', 'date', '2026-12-15', '20:30', true],
+    ['明天八点半出门', 'date', '2026-12-15', '08:30', true],
+    ['明天八点十五分出门', 'date', '2026-12-15', '08:15', true],
+    ['明天八点零五分开门', 'date', '2026-12-15', '08:05', true],
+    ['明天十点开会', 'date', '2026-12-15', '10:00', true],
+    ['明天十一点开会', 'date', '2026-12-15', '11:00', true],
+    ['明天十二点吃饭', 'date', '2026-12-15', '12:00', true],
+    ['明天零点睡觉', 'date', '2026-12-15', '00:00', true],
+    ['明天二十三点睡觉', 'date', '2026-12-15', '23:00', true],
+    ['快一点去图书馆', 'none', null, null, false],
+    ['明天早一点出门', 'date', '2026-12-15', null, true]
   ];
   for (const [input, kind, date, start, rel] of dtCases) {
     const d = extractTime(input, '2026-12-14', '12:00');
@@ -205,6 +223,10 @@ async function main() {
   }
   const range = extractTime('明天早上8点到9点去跑步', '2026-12-14', '12:00');
   check('时间段解析出 end', range.end === '09:00');
+  const cnRange = extractTime('明天早上八点到九点半去跑步', '2026-12-14', '12:00');
+  check('中文数字时间段解析 08:00–09:30', cnRange.date === '2026-12-15' && cnRange.start === '08:00' && cnRange.end === '09:30', cnRange);
+  const cnAmb = extractTime('明天下午两点或三点开会', '2026-12-14', '12:00');
+  check('中文数字并列候选仍按歧义不猜', cnAmb.clockAmbiguous === true && cnAmb.start === null, cnAmb);
   const past = extractTime('今天9点开会', '2026-12-14', '12:00');
   check('今天已过时刻标记 pastToday', past.pastToday === true && past.date === '2026-12-14');
 
@@ -273,6 +295,30 @@ async function main() {
   }), { input_text: '明天上午去42栋拿快递' }) }]);
   const promoted = await run(createTodoParser({ postJSON: fakePeriodPromote.postJSON, retryDelayMs: 0 }), reqBody({ input_text: '明天上午去42栋拿快递', request_id: 'req-p-1' }));
   check('模型漏判模糊时段时提升为 clarify', promoted.body.parse.overall_action === 'clarify' && promoted.body.parse.time.status === 'ambiguous' && !!promoted.body.parse.time.clarification_question);
+
+  // 真机反馈：已说出“早八/早上八点”等确定钟点，即使模型反问几点也必须 create 且时间正确
+  const definiteTimeCases = [
+    ['明天要早起，早八', '08:00', '明天早八', '早起'],
+    ['明天要早起，早上八点', '08:00', '明天早上八点', '早起'],
+    ['明天下午两点去图书馆', '14:00', '明天下午两点', '去图书馆'],
+    ['明天晚上八点半跑步', '20:30', '明天晚上八点半', '跑步']
+  ];
+  for (const [input, wantStart, wantExpr, itemValue] of definiteTimeCases) {
+    const undecidedModel = modelParse({
+      item: { value: itemValue, status: 'ok', evidence: itemValue },
+      time: { status: 'ambiguous', expression: null, date: '2026-12-15', time_start: null, time_end: null, is_relative: true, need_clarification: true, clarification_question: '是早上8:00吗？' },
+      location: { value: null, status: 'missing', source: 'unknown', evidence: null },
+      overall_action: 'clarify',
+      confidence: 0.7
+    });
+    const defRes = await run(
+      createTodoParser({ postJSON: makeFakeModel([{ content: goodModel(undecidedModel, { input_text: input }) }]).postJSON, retryDelayMs: 0 }),
+      reqBody({ input_text: input, request_id: 'req-def-' + wantStart })
+    );
+    const p = defRes.body.parse;
+    check('确定钟点不再反问：' + input, defRes.status === 200 && p.overall_action === 'create' && p.time.status === 'ok' && p.time.date === '2026-12-15' && p.time.time_start === wantStart && p.time.time_end === null && p.time.expression === wantExpr && p.time.need_clarification === false && p.time.clarification_question === null, p);
+    check('确定钟点响应仍通过 schema：' + input, validateResponseShape(defRes.body).ok, validateResponseShape(defRes.body).errors);
+  }
 
   const fakeNoTime = makeFakeModel([{ content: goodModel(modelParse({
     time: { status: 'ok', expression: null, date: '2026-12-14', time_start: null, time_end: null, is_relative: true, need_clarification: false, clarification_question: null },

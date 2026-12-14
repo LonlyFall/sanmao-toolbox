@@ -27,41 +27,55 @@
 
         <view class="meta">
           <text v-if="t.dueAt" class="meta-item">{{ dueText(t.dueAt) }}</text>
-          <text v-if="t.place" class="meta-item">· {{ t.place }}</text>
-          <text class="tag">{{ t.mode === 'compact' ? '简洁' : '日常' }}</text>
+          <text v-if="t.place" class="meta-item">· {{ shortPlace(t.place) }}</text>
           <text v-if="t.dueAt" class="meta-item">{{ remindText(t.remind) }}</text>
         </view>
 
-        <view v-if="t.suggestion && t.status !== 'done'" class="sug">
-          <text v-if="t.suggestion.state === 'pending'" class="sug-pending">正在想…</text>
+        <template v-if="t.status !== 'done'">
+          <view v-if="t.suggestion && t.suggestion.state === 'pending'" class="sug sug-wait">
+            <text class="sug-pending">正在想…</text>
+            <text class="tag">{{ modeTag(t) }}</text>
+          </view>
 
           <view
-            v-else-if="t.suggestion.state === 'ok' || t.suggestion.state === 'stale'"
-            class="sug-body"
+            v-else-if="t.suggestion && (t.suggestion.state === 'ok' || t.suggestion.state === 'stale')"
+            class="sug"
           >
-            <view v-for="(line, li) in t.blocks" :key="li" class="sug-line">
-              <text class="sug-text"
-                ><text
-                  v-for="(seg, si) in line"
-                  :key="si"
-                  :class="{ kw: seg.bold }"
-                >{{ seg.text }}</text></text>
+            <view class="sug-body">
+              <view v-for="(line, li) in t.blocks" :key="li" class="sug-line">
+                <text class="sug-text"
+                  ><text
+                    v-for="(seg, si) in line"
+                    :key="si"
+                    :class="{ kw: seg.bold }"
+                  >{{ seg.text }}</text></text>
+              </view>
+            </view>
+            <view class="sug-foot">
+              <text class="sug-meta">{{ traceText(t.suggestion) }}</text>
+              <text v-if="t.suggestion.state === 'stale'" class="stale">待办已修改</text>
+              <text class="tag">{{ modeTag(t) }}</text>
             </view>
           </view>
 
-          <view v-else class="sug-fail">
-            <text class="fail-text">{{ errorText(t.suggestion) }}</text>
-            <text class="retry" @click="regenerate(t)">重试</text>
+          <view v-else-if="t.suggestion" class="sug">
+            <view class="sug-fail">
+              <text class="fail-text">{{ errorText(t.suggestion) }}</text>
+              <text class="retry" @click="regenerate(t)">重试</text>
+            </view>
+            <view class="sug-foot sug-foot-end">
+              <text class="tag">{{ modeTag(t) }}</text>
+            </view>
           </view>
 
-          <view v-if="t.suggestion.state === 'ok' || t.suggestion.state === 'stale'" class="sug-foot">
-            <text class="sug-meta">{{ traceText(t.suggestion) }}</text>
-            <text v-if="t.suggestion.state === 'stale'" class="stale">待办已修改</text>
+          <view v-else class="sug sug-none">
+            <text class="sug-link" @click="regenerate(t)">生成建议</text>
+            <text class="tag">{{ modeTag(t) }}</text>
           </view>
-        </view>
+        </template>
 
-        <view v-else-if="t.status !== 'done'" class="sug sug-none" @click="regenerate(t)">
-          <text class="sug-link">生成建议</text>
+        <view v-else class="sug sug-foot sug-foot-end">
+          <text class="tag">{{ modeTag(t) }}</text>
         </view>
       </view>
 
@@ -79,6 +93,8 @@
 import * as store from '../../common/store/todo-store.js';
 import { createAgent } from '../../common/agent/client.js';
 import { postJSON } from '../../common/agent/http.js';
+import { parseRich } from '../../common/agent/rich.js';
+import { shortPlaceName } from '../../common/location/current.js';
 import { statusBarHeight, toast } from '../../common/ui.js';
 import * as native from '../../common/native/android.js';
 
@@ -87,40 +103,6 @@ const WEEK = ['星期日', '星期一', '星期二', '星期三', '星期四', '
 function isoLocal(d) {
   const p = (n) => String(n).padStart(2, '0');
   return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
-}
-
-/** 把 **关键词** 切成片段；模型没给标记时，自动给时间/温度/百分比加粗 */
-function parseRich(text) {
-  let src = String(text || '');
-  if (!/\*\*[^*]+\*\*/.test(src)) {
-    const patterns = [
-      /\d{1,2}:\d{2}(?:\s*[–\-~]\s*\d{1,2}:\d{2})?/g,
-      /\d+(?:\.\d+)?\s*(?:℃|度|%|％)/g,
-      /\d+\s*[-–~]\s*\d+\s*级/g
-    ];
-    patterns.forEach((re) => {
-      src = src.replace(re, (m) => '**' + m + '**');
-    });
-  }
-
-  const seg = /\*\*([^*]+)\*\*/;
-  return src
-    .split(/\n+/)
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) => {
-      const out = [];
-      let rest = line;
-      let m = seg.exec(rest);
-      while (m) {
-        if (m.index > 0) out.push({ text: rest.slice(0, m.index), bold: false });
-        out.push({ text: m[1], bold: true });
-        rest = rest.slice(m.index + m[0].length);
-        m = seg.exec(rest);
-      }
-      if (rest) out.push({ text: rest, bold: false });
-      return out;
-    });
 }
 
 const ERROR_TEXT = {
@@ -152,8 +134,23 @@ export default {
     if (!store.state.loaded) store.init();
     this.mode = store.state.config.mode === 'compact' ? 'compact' : 'daily';
     this.sync();
+    // 新建待办保存后返回列表会自动补生成；已有待办没有建议时也只在这里自动补一次
+    this.autoGenerateMissing();
   },
   methods: {
+    shortPlace(p) {
+      return shortPlaceName(p);
+    },
+    modeTag(t) {
+      return t.mode === 'compact' ? '简洁' : '日常';
+    },
+    autoGenerateMissing() {
+      if (!store.isConfigured()) return;
+      const missing = store.state.todos.filter((t) => t.status === 'open' && !t.suggestion);
+      missing.forEach((t) => {
+        this.generate(t);
+      });
+    },
     create() {
       uni.navigateTo({ url: '/pages/todo/edit' });
     },
@@ -258,6 +255,7 @@ export default {
       return parts.join(' · ');
     },
     async generate(todo) {
+      if (!todo || (todo.suggestion && todo.suggestion.state === 'pending')) return;
       if (!store.isConfigured()) {
         store.setSuggestion(todo.id, { state: 'failed', errorCode: 'NO_CONFIG', createdAt: Date.now() });
         this.sync();
@@ -499,35 +497,13 @@ export default {
 }
 
 .tag {
+  flex-shrink: 0;
   font-size: 19rpx;
   color: #157a52;
   background: #e8f6ef;
   border-radius: 8rpx;
   padding: 2rpx 10rpx;
-  margin-right: 10rpx;
-}
-
-.meta {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  margin-top: 12rpx;
-  padding-left: 50rpx;
-}
-
-.meta-item {
-  font-size: 21rpx;
-  color: #8a8e92;
-  margin-right: 10rpx;
-}
-
-.tag {
-  font-size: 19rpx;
-  color: #157a52;
-  background: #e8f6ef;
-  border-radius: 8rpx;
-  padding: 2rpx 10rpx;
-  margin-right: 10rpx;
+  margin-left: auto;
 }
 
 .check {
@@ -583,6 +559,12 @@ export default {
   color: #a8abae;
 }
 
+.sug-wait {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
 .sug-body {
   display: flex;
   flex-direction: column;
@@ -628,6 +610,15 @@ export default {
   margin-top: 12rpx;
 }
 
+.sug-foot-end {
+  justify-content: flex-end;
+}
+
+.sug-foot-end .tag,
+.sug-wait .tag {
+  margin-left: 0;
+}
+
 .sug-meta {
   font-size: 19rpx;
   color: #b0b2b4;
@@ -641,7 +632,12 @@ export default {
 
 .sug-none {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
+}
+
+.sug-none .tag {
+  margin-left: 14rpx;
 }
 
 .sug-link {

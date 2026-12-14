@@ -15,7 +15,11 @@ const DAY_WEEK = ['周日', '周一', '周二', '周三', '周四', '周五', '�
 const WEEK_MAP = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 日: 0, 天: 0 };
 
 const PERIOD_RE_SRC = '(凌晨|清晨|早上|早晨|上午|中午|午后|下午|傍晚|晚上|夜里|夜晚|晚间)';
-const CLOCK_SRC = '(\\d{1,2}:\\d{2}|\\d{1,2}\\s*[点时](?:半|\\d{1,2}\\s*分?)?)';
+// 中文数字钟点：八点 / 八点半 / 八点十五 / 十一点 / 十二点整；口语“早八”（早八点由“八点”直接匹配）
+const CN_NUM_CHARS = '零〇一二两三四五六七八九十';
+const CN_CLOCK_SRC = '[' + CN_NUM_CHARS + ']{1,3}点(?:半|一刻|三刻|整|[' + CN_NUM_CHARS + ']{1,3}分?)?';
+const IDIOM_ZAOBA_SRC = '早[二三四五六七八九十](?![点几儿])';
+const CLOCK_SRC = '(\\d{1,2}:\\d{2}|\\d{1,2}\\s*[点时](?:半|\\d{1,2}\\s*分?)?|' + CN_CLOCK_SRC + '|' + IDIOM_ZAOBA_SRC + ')';
 const ALT_DATE_SRC = '(?:今天|今日|明天|明日|后天|大后天|周[一二三四五六日天]|星期[一二三四五六日天]|礼拜[一二三四五六日天])';
 
 const RANGE_RE = new RegExp(CLOCK_SRC + '\\s*(?:到|至|~|—|–|－|-)\\s*' + CLOCK_SRC);
@@ -59,15 +63,76 @@ function monthDayToDate(refDate, month, day) {
   return null;
 }
 
+const CN_DIGIT = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+
+/** 解析 0–99 的中文数字：八、十、十一、十五、二十三、零五 */
+function cnToNumber(str) {
+  const s = String(str || '');
+  if (!s) return NaN;
+  if (s.length > 1 && (s[0] === '零' || s[0] === '〇')) return cnToNumber(s.slice(1));
+  const ten = s.indexOf('十');
+  if (ten >= 0) {
+    const left = s.slice(0, ten);
+    const right = s.slice(ten + 1);
+    if (left.length > 1 || right.length > 1) return NaN;
+    const tens = left ? CN_DIGIT[left] : 1;
+    const ones = right ? CN_DIGIT[right] : 0;
+    if (tens === undefined || ones === undefined) return NaN;
+    return tens * 10 + ones;
+  }
+  if (s.length === 1) {
+    const v = CN_DIGIT[s];
+    return v === undefined ? NaN : v;
+  }
+  return NaN;
+}
+
 function parseClockToken(token) {
-  const t = String(token || '').replace(/\s+/g, '');
+  const raw = String(token || '').replace(/\s+/g, '');
+  const t = raw.replace(/整$/, '');
   let m = /^(\d{1,2}):(\d{2})$/.exec(t);
   if (m) return { h: Number(m[1]), min: Number(m[2]) };
   m = /^(\d{1,2})[点时](?:(半)|(\d{1,2})分?)?$/.exec(t);
+  if (m) {
+    const h = Number(m[1]);
+    const min = m[2] === '半' ? 30 : (m[3] !== undefined ? Number(m[3]) : 0);
+    return { h, min };
+  }
+  // 口语“早八”＝08:00（早八点等带“点”的写法由上面的中文数字钟点处理）
+  m = /^早([二三四五六七八九十])$/.exec(t);
+  if (m) {
+    const h = cnToNumber(m[1]);
+    return Number.isFinite(h) ? { h, min: 0 } : null;
+  }
+  m = new RegExp('^([' + CN_NUM_CHARS + ']{1,3})点(?:(半)|(一刻)|(三刻)|([' + CN_NUM_CHARS + ']{1,3})分?)?$').exec(t);
   if (!m) return null;
-  const h = Number(m[1]);
-  const min = m[2] === '半' ? 30 : (m[3] !== undefined ? Number(m[3]) : 0);
+  const h = cnToNumber(m[1]);
+  if (!Number.isFinite(h)) return null;
+  let min = 0;
+  if (m[2] === '半') min = 30;
+  else if (m[3] === '一刻') min = 15;
+  else if (m[4] === '三刻') min = 45;
+  else if (m[5] !== undefined) {
+    min = cnToNumber(m[5]);
+    if (!Number.isFinite(min)) return null;
+  }
   return { h, min };
+}
+
+/**
+ * 裸“一点”常是“快一点/早一点/一点点/有一点”，没带时段词或分钟时不当作钟点；
+ * “下午一点”“一点半”“一点十五”“一点整”仍正常解析。
+ */
+function isVagueChineseOne(work, match, hasPeriod) {
+  const token = String((match && match[1]) || '').replace(/\s+/g, '');
+  if (token !== '一点') return false;
+  const idx = match.index;
+  const before = idx > 0 ? work[idx - 1] : '';
+  const after = work[idx + token.length] || '';
+  if (before && /[快早晚慢多少有这那差好再等稍提推第另]/.test(before)) return true;
+  if (/[点儿也都]/.test(after)) return true;
+  if (hasPeriod) return false;
+  return true;
 }
 
 function clockToHHmm(token, period) {
@@ -262,6 +327,12 @@ export function extractTime(text, refDate, refTime) {
         explicitPeriod = found.word;
         periodWord = found.word;
       }
+    }
+    if (singleMatch && isVagueChineseOne(work, singleMatch, !!periodWord)) singleMatch = null;
+    if (altMatch && isVagueChineseOne(work, altMatch, !!periodWord)) {
+      altMatch = null;
+      singleMatch = SINGLE_CLOCK_RE.exec(work);
+      if (singleMatch && isVagueChineseOne(work, singleMatch, !!periodWord)) singleMatch = null;
     }
     if (rangeMatch) {
       const a = clockToHHmm(rangeMatch[1], periodWord);

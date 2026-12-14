@@ -79,6 +79,8 @@ window.MMBoxNative = {
   let kbDocs = [];
   let kbChunks = [];
   const parseCalls = [];
+  const modelCalls = [];
+  const failedOnce = {};
   const lexVersion = () => 'lex-2026-12-14-' + String(lexRev).padStart(2, '0');
   const lexSnap = () => ({
     version: lexVersion(),
@@ -97,6 +99,50 @@ window.MMBoxNative = {
     if (req.method === 'OPTIONS') {
       res.writeHead(204);
       res.end();
+      return;
+    }
+    if (req.method === 'POST' && req.url.split('?')[0] === '/v1/chat/completions') {
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        let body = {};
+        try {
+          body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+        } catch (e) {
+          body = {};
+        }
+        const msgs = Array.isArray(body.messages) ? body.messages : [];
+        const userMsg = String((msgs.find((m) => m && m.role === 'user') || {}).content || '');
+        const titleMatch = /待办：([^\n]+)/.exec(userMsg);
+        modelCalls.push({ title: titleMatch ? titleMatch[1] : '', mode: /格式：简洁/.test(userMsg) ? 'compact' : 'daily' });
+        if (userMsg.indexOf('模拟生成失败') >= 0 && !failedOnce[userMsg]) {
+          failedOnce[userMsg] = true;
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: { message: 'mock model failure' } }));
+          return;
+        }
+        const dm = /resolved_date: (\d{4}-\d{2}-\d{2})/.exec(userMsg);
+        const date = dm ? dm[1] : '2026-12-14';
+        const compact = /格式：简洁/.test(userMsg);
+        const advice = {
+          schema_version: 'todo-advice-v0.1',
+          need_weather: false,
+          date,
+          city: '',
+          time_slots_used: [],
+          risk_flags: [],
+          advice_text: compact ? '- 先完成最关键的一步。\n- 再检查有没有遗漏。' : '先把最关键的一步做完，再检查有没有遗漏。',
+          confidence: 0.9,
+          date_resolution: {
+            raw_expression: '(待办日期)',
+            resolved_date: date,
+            resolved_period: 'unspecified',
+            is_relative: true,
+            ambiguous: false
+          }
+        };
+        jsonOut(res, { choices: [{ message: { role: 'assistant', content: JSON.stringify(advice) } }] });
+      });
       return;
     }
     if (req.method === 'POST' && req.url.split('?')[0] === '/v1/todo/parse') {
@@ -420,11 +466,11 @@ window.MMBoxNative = {
       {
         id: 't2', title: '下午三点开会，准备材料', note: '', createdAt: now - 60000, updatedAt: now - 60000,
         status: 'open',
-        dueAt: now + 70 * 60 * 1000, place: '教学楼 42栋', remind: 'notify', mode: 'compact',
+        dueAt: now + 70 * 60 * 1000, place: '42栋，信息技术学院最大教学楼，多数老师或导员的办公室', remind: 'notify', mode: 'compact',
         suggestion: {
           state: 'ok',
-          content: '- 今天 **多云**，气温 **14–19℃**，室内开会不受影响。\n- 建议 **14:30** 前把材料打印好，避开 **15:00** 的会议高峰。\n- 会议室空调偏冷，带件**薄外套**。',
-          trace: { rounds: 1, latencyMs: 2600, toolCalls: [] },
+          content: '按待办日期（2026-12-15 周二）：－ 前往信息技术学院最大教学楼找老师或导员。 － 利用室内环境专注完成学习任务。',
+          trace: { rounds: 1, latencyMs: 4800, toolCalls: [] },
           createdAt: now - 30000
         }
       },
@@ -445,6 +491,49 @@ window.MMBoxNative = {
   await page.reload({ waitUntil: 'networkidle0' });
   await new Promise((r) => setTimeout(r, 900));
   await page.screenshot({ path: path.join(__dirname, 'todo.png') });
+  const todoLayout = await page.evaluate(() => {
+    const cards = Array.from(document.querySelectorAll('.card'));
+    const byTitle = (title) => cards.find((c) => ((c.querySelector('.title') || {}).innerText || '').trim() === title) || null;
+    const c1 = byTitle('明天记得去跑步');
+    const c2 = byTitle('下午三点开会，准备材料');
+    const c3 = byTitle('给妈妈打电话');
+    const box = (el) => (el ? el.getBoundingClientRect() : null);
+    const txt = (el) => (el ? el.innerText.replace(/\s+/g, ' ').trim() : '');
+    const rightGap = (card, child) => {
+      const a = box(card);
+      const b = box(child);
+      if (!a || !b) return null;
+      return Math.round(a.right - b.right);
+    };
+    const lineTexts = c2 ? Array.from(c2.querySelectorAll('.sug-line')).map((el) => el.innerText.trim()) : [];
+    const c2Meta = c2 ? c2.querySelector('.sug-meta') : null;
+    const c2Tag = c2 ? c2.querySelector('.sug .tag') : null;
+    const c1Meta = c1 ? c1.querySelector('.sug-meta') : null;
+    const c1Tag = c1 ? c1.querySelector('.sug .tag') : null;
+    const c3Tag = c3 ? c3.querySelector('.sug .tag') : null;
+    const sameRow = (a, b) => {
+      const x = box(a);
+      const y = box(b);
+      if (!x || !y) return false;
+      return Math.abs((x.top + x.height / 2) - (y.top + y.height / 2)) <= 8;
+    };
+    return {
+      metaHasNoTag: Array.from(document.querySelectorAll('.meta .tag')).length === 0,
+      c1MetaText: txt(c1 ? c1.querySelector('.meta') : null),
+      c2MetaText: txt(c2 ? c2.querySelector('.meta') : null),
+      c1TagInSug: !!(c1 && c1.querySelector('.sug .tag')),
+      c2TagInSug: !!(c2 && c2.querySelector('.sug .tag')),
+      c3TagInSug: !!(c3 && c3.querySelector('.sug .tag')),
+      c1TagGap: rightGap(c1, c1Tag),
+      c2TagGap: rightGap(c2, c2Tag),
+      c3TagGap: rightGap(c3, c3Tag),
+      c1TagSameRowAsMeta: sameRow(c1Tag, c1Meta),
+      c2TagSameRowAsMeta: sameRow(c2Tag, c2Meta),
+      c2TagRightOfMeta: !!(c2Tag && c2Meta && box(c2Tag).left > box(c2Meta).right),
+      lineTexts,
+      lineHeights: c2 ? Array.from(c2.querySelectorAll('.sug-line')).map((el) => Math.round(box(el).height)) : []
+    };
+  });
 
   await page.evaluate(() => { location.hash = '#/pages/todo/edit'; });
   await new Promise((r) => setTimeout(r, 900));
@@ -473,7 +562,7 @@ window.MMBoxNative = {
       savedAt: Date.now()
     }));
     localStorage.setItem('mmbox_agent_cfg_v1', JSON.stringify({
-      modelBase: 'http://192.168.1.10:1234',
+      modelBase: mockBase,
       modelName: 'qwen3.5-9b',
       gatewayBase: mockBase,
       city: '广州',
@@ -800,29 +889,106 @@ window.MMBoxNative = {
   };
 
   const todoBefore = await todosNow();
+  const setFormTitle = async (value) => {
+    await page.evaluate((val) => {
+      const host = document.querySelector('.body input');
+      if (!host) return;
+      const input = host.tagName === 'INPUT' ? host : host.querySelector('input');
+      if (!input) return;
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+      setter.call(input, val);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }, value);
+    await nap(200);
+  };
 
-  // 1) create：一句话识别 → 预填表单 → 一次保存
+  // 1) create：一句话识别后直接建单并返回，不再弹回表单；列表自动生成建议
   await page.evaluate(() => { location.hash = '#/pages/todo/edit'; });
   await page.reload({ waitUntil: 'networkidle0' });
   await nap(900);
   const quickEntryText = await quickBody();
+  const quickLayout = await page.evaluate(() => {
+    const actions = document.querySelector('.quick-actions');
+    const btn = document.querySelector('.parse-btn');
+    if (!actions || !btn) return { found: false };
+    return {
+      found: true,
+      btnText: btn.innerText.trim(),
+      rightGap: Math.round(actions.getBoundingClientRect().right - btn.getBoundingClientRect().right),
+      formLinkLeftOfBtn: document.querySelector('.form-link').getBoundingClientRect().right <= btn.getBoundingClientRect().left + 1
+    };
+  });
   await page.screenshot({ path: path.join(__dirname, 'todo-quick.png') });
+
+  // 编辑页表单态：常用地点 chip 用短名、不换行爆炸、不压住隐私说明；定位按钮靠右
+  await clickContaining('.entry-tab', '表单');
+  await nap(500);
+  const editLayout = await page.evaluate(() => {
+    const chips = Array.from(document.querySelectorAll('.loc-chip'));
+    const body = document.querySelector('.body');
+    const privacy = document.querySelector('.privacy-note');
+    const wrap = document.querySelector('.common-wrap');
+    const locActions = document.querySelector('.loc-actions');
+    const locBtn = document.querySelector('.loc-btn');
+    const box = (el) => (el ? el.getBoundingClientRect() : null);
+    return {
+      chipCount: chips.length,
+      chipTexts: chips.map((c) => c.innerText.trim()),
+      chipHeights: chips.map((c) => Math.round(box(c).height)),
+      chipWithinBody: chips.every((c) => box(c).right <= box(body).right + 1 && box(c).left >= box(body).left - 1),
+      chipSingleLine: chips.every((c) => box(c).height <= 40 && (c.innerText || '').indexOf('\n') < 0),
+      privacyNotOverlapped: !!(privacy && wrap && box(privacy).bottom <= box(wrap).top + 1),
+      locBtnRightGap: locActions && locBtn ? Math.round(box(locActions).right - box(locBtn).right) : null
+    };
+  });
+  await page.screenshot({ path: path.join(__dirname, 'todo-edit-common.png') });
+  await clickContaining('.entry-tab', '一句话');
+  await nap(500);
+
+  const modelBefore = modelCalls.length;
+  // 从待办列表点「+」真实进入编辑页，验证识别后自动返回列表而不是停在表单
+  await page.evaluate(() => { location.hash = '#/pages/todo/index'; });
+  await page.reload({ waitUntil: 'networkidle0' });
+  await nap(1300);
+  await page.click('.plus');
+  await nap(900);
+  const enteredEditHash = await page.evaluate(() => location.hash);
   await setQuickText('明天上午9点去图书馆还书');
   await clickParse();
-  const quickPrefillText = await quickBody();
-  const quickPrefillInputs = await quickInputs();
-  const todoAfterPrefill = await todosNow();
-  await page.screenshot({ path: path.join(__dirname, 'todo-quick-prefill.png') });
-  await clickSave();
-  const todoAfterSave = await todosNow();
-  const countAfterCreate = todoAfterSave.length;
-  const saved = todoAfterSave[0] || {};
+  await nap(1700);
+  const quickAfterCreateHash = await page.evaluate(() => location.hash);
+  const quickAfterCreateText = await quickBody();
+  const todoAfterCreate = await todosNow();
+  const countAfterCreate = todoAfterCreate.length;
+  const saved = todoAfterCreate[0] || {};
   let savedDue = '';
   if (saved.dueAt) {
     const dd = new Date(saved.dueAt);
     savedDue = dd.getFullYear() + '-' + String(dd.getMonth() + 1).padStart(2, '0') + '-' + String(dd.getDate()).padStart(2, '0') +
       ' ' + String(dd.getHours()).padStart(2, '0') + ':' + String(dd.getMinutes()).padStart(2, '0');
   }
+  const autoList = await page.evaluate(() => {
+    const cards = Array.from(document.querySelectorAll('.card'));
+    const card = cards.find((c) => (((c.querySelector('.title') || {}).innerText || '').trim()) === '去图书馆还书');
+    const sug = card ? card.querySelector('.sug') : null;
+    const tag = sug ? sug.querySelector('.tag') : null;
+    const bodyBox = card && sug ? sug.getBoundingClientRect() : null;
+    const tagBox = tag ? tag.getBoundingClientRect() : null;
+    return {
+      found: !!card,
+      pending: !!(card && card.querySelector('.sug-pending')),
+      ok: !!(card && card.querySelector('.sug-body') && card.querySelector('.sug-body .sug-line')),
+      text: sug ? sug.innerText.replace(/\s+/g, ' ').trim() : '',
+      tagInSug: !!tag,
+      tagText: tag ? tag.innerText.trim() : '',
+      tagAtBottomRight: !!(bodyBox && tagBox && bodyBox.right - tagBox.right < 30 && bodyBox.bottom - tagBox.bottom < 30 && tagBox.left > bodyBox.left + bodyBox.width / 2)
+    };
+  });
+  const modelAfterAuto = modelCalls.length;
+  await page.screenshot({ path: path.join(__dirname, 'todo-auto.png') });
+  await page.reload({ waitUntil: 'networkidle0' });
+  await nap(1300);
+  const modelAfterReload = modelCalls.length;
 
   // 2) clarify：只问一个槽位，未确认不建单；切到表单能看到已识别字段
   await page.evaluate(() => { location.hash = '#/pages/todo/edit'; });
@@ -869,13 +1035,76 @@ window.MMBoxNative = {
     return el ? el.value : '';
   });
 
+  // 5) 表单保存新待办：返回列表自动生成建议
+  const modelBeforeForm = modelCalls.length;
+  await page.evaluate(() => { location.hash = '#/pages/todo/edit'; });
+  await page.reload({ waitUntil: 'networkidle0' });
+  await nap(900);
+  await clickContaining('.entry-tab', '表单');
+  await nap(400);
+  await setFormTitle('手写整理资料');
+  await clickSave();
+  await nap(600);
+  const todoAfterForm = await todosNow();
+  const formSaved = todoAfterForm[0] || {};
+  await page.evaluate(() => { location.hash = '#/pages/todo/index'; });
+  await page.reload({ waitUntil: 'networkidle0' });
+  await nap(1700);
+  const formAuto = await page.evaluate(() => {
+    const cards = Array.from(document.querySelectorAll('.card'));
+    const card = cards.find((c) => (((c.querySelector('.title') || {}).innerText || '').trim()) === '手写整理资料');
+    return { found: !!card, ok: !!(card && card.querySelector('.sug-body .sug-line')), pending: !!(card && card.querySelector('.sug-pending')) };
+  });
+  const modelAfterForm = modelCalls.length;
+
+  // 6) 自动生成失败：保留可点重试；点重试后成功
+  await page.evaluate(() => { location.hash = '#/pages/todo/edit'; });
+  await page.reload({ waitUntil: 'networkidle0' });
+  await nap(900);
+  await clickContaining('.entry-tab', '表单');
+  await nap(400);
+  await setFormTitle('模拟生成失败');
+  await clickSave();
+  await nap(2600);
+  await page.evaluate(() => { location.hash = '#/pages/todo/index'; });
+  await page.reload({ waitUntil: 'networkidle0' });
+  await nap(1700);
+  const failState = await page.evaluate(() => {
+    const cards = Array.from(document.querySelectorAll('.card'));
+    const card = cards.find((c) => (((c.querySelector('.title') || {}).innerText || '').trim()) === '模拟生成失败');
+    let todo = null;
+    try { todo = JSON.parse(localStorage.getItem('mmbox_todos_v1') || '[]')[0] || null; } catch (e) {}
+    return {
+      found: !!card,
+      failedState: !!(todo && todo.suggestion && todo.suggestion.state === 'failed'),
+      retryShown: !!(card && card.querySelector('.sug-fail .retry')),
+      errorText: card && card.querySelector('.fail-text') ? card.querySelector('.fail-text').innerText.trim() : ''
+    };
+  });
+  await page.screenshot({ path: path.join(__dirname, 'todo-auto-failed.png') });
+  await page.evaluate(() => {
+    const cards = Array.from(document.querySelectorAll('.card'));
+    const card = cards.find((c) => (((c.querySelector('.title') || {}).innerText || '').trim()) === '模拟生成失败');
+    const retry = card ? card.querySelector('.retry') : null;
+    if (retry) retry.click();
+  });
+  await nap(1600);
+  const retryState = await page.evaluate(() => {
+    const cards = Array.from(document.querySelectorAll('.card'));
+    const card = cards.find((c) => (((c.querySelector('.title') || {}).innerText || '').trim()) === '模拟生成失败');
+    let todo = null;
+    try { todo = JSON.parse(localStorage.getItem('mmbox_todos_v1') || '[]').find((t) => t.title === '模拟生成失败') || null; } catch (e) {}
+    return { ok: !!(card && card.querySelector('.sug-body .sug-line')), state: todo && todo.suggestion ? todo.suggestion.state : '' };
+  });
+
   const quickPages = {
-    entryRendered: quickEntryText.indexOf('一句话') >= 0 && quickEntryText.indexOf('识别并预填') >= 0,
-    createPrefilled: quickPrefillText.indexOf('已识别并预填') >= 0 && quickPrefillInputs[0] === '去图书馆还书' &&
-      quickPrefillInputs[1] === '图书馆' && quickPrefillText.indexOf('2026-12-15') >= 0 && quickPrefillText.indexOf('09:00') >= 0,
-    noAutoCreate: todoAfterPrefill.length === todoBefore.length,
-    oneConfirmCreated: todoAfterSave.length === todoBefore.length + 1 && saved.title === '去图书馆还书' &&
-      savedDue === '2026-12-15 09:00' && saved.place === '图书馆' && saved.remind === 'notify',
+    entryRendered: quickEntryText.indexOf('一句话') >= 0 && quickEntryText.indexOf('识别并创建') >= 0,
+    directCreated: enteredEditHash.indexOf('pages/todo/edit') >= 0 && todoAfterCreate.length === todoBefore.length + 1 &&
+      saved.title === '去图书馆还书' && savedDue === '2026-12-15 09:00' && saved.place === '图书馆' && saved.remind === 'notify' &&
+      quickAfterCreateHash.indexOf('pages/todo/index') >= 0 && quickAfterCreateText.indexOf('去图书馆还书') >= 0,
+    autoGeneratedAfterCreate: autoList.found && autoList.ok && !autoList.pending && autoList.text.indexOf('最关键的一步') >= 0 &&
+      autoList.tagInSug && autoList.tagText === '日常' && autoList.tagAtBottomRight,
+    autoGeneratedOnlyOnce: modelAfterAuto === modelBefore + 1 && modelAfterReload === modelAfterAuto,
     clarifyShown: quickClarifyText.indexOf('上午几点出发？') >= 0 && quickClarifyText.indexOf('需要你补一句') >= 0,
     clarifyNoCreate: todoAfterClarify.length === countAfterCreate,
     clarifyPrefilledForm: quickClarifyInputs[0] === '拿快递' && quickClarifyInputs[1] === '计算机学院楼 A 座' &&
@@ -884,14 +1113,27 @@ window.MMBoxNative = {
     fallbackToForm: quickFallbackText.indexOf('这次没解析出来，先手动填一下') >= 0 &&
       quickFallbackText.indexOf('原话：明天去图书馆还书但模拟失败') >= 0,
     fallbackNoGuessedFields: quickFallbackInputs.every((v) => !v) && todoAfterFailure.length === countAfterCreate,
+    formSaveAutoGenerated: formSaved.title === '手写整理资料' && formAuto.found && formAuto.ok && !formAuto.pending && modelAfterForm === modelBeforeForm + 1,
+    failKeepsRetry: failState.found && failState.failedState && failState.retryShown && failState.errorText.length > 0,
+    retrySucceeds: retryState.ok && retryState.state === 'ok',
     fallbackInputs: quickFallbackInputs,
     counts: {
       before: todoBefore.length,
-      afterPrefill: todoAfterPrefill.length,
-      afterSave: todoAfterSave.length,
+      afterCreate: todoAfterCreate.length,
       afterClarify: todoAfterClarify.length,
       afterReject: todoAfterReject.length,
-      afterFailure: todoAfterFailure.length
+      afterFailure: todoAfterFailure.length,
+      afterForm: todoAfterForm.length
+    },
+    autoFlow: {
+      modelBefore,
+      modelAfterAuto,
+      modelAfterReload,
+      modelBeforeForm,
+      modelAfterForm,
+      enteredEditHash,
+      hashAfterCreate: quickAfterCreateHash,
+      autoList
     },
     rawTextRetained: rawRetained === '明天去图书馆还书但模拟失败',
     parseCalls: parseCalls.length,
@@ -925,15 +1167,18 @@ window.MMBoxNative = {
   await browser.close();
   server.close();
   authServer.close();
-  // 失败降级用例会故意触发一次 502，浏览器控制台会记一条资源错误，属于预期
-  const expectedErrors = errors.filter((e) => /502 \(Bad Gateway\)/.test(e));
-  const unexpectedErrors = errors.filter((e) => !/502 \(Bad Gateway\)/.test(e));
+  // 失败降级用例会故意触发 502（解析失败）和 500（模型生成失败重试），浏览器控制台会记资源错误，属于预期
+  const expectedErrors = errors.filter((e) => /502 \(Bad Gateway\)|500 \(Internal Server Error\)/.test(e));
+  const unexpectedErrors = errors.filter((e) => !/502 \(Bad Gateway\)|500 \(Internal Server Error\)/.test(e));
   console.log(JSON.stringify({
     homeCard,
     leaks,
     authPages,
     lexPages,
     kbPages,
+    todoLayout,
+    quickLayout,
+    editLayout,
     quickPages,
     errors: unexpectedErrors,
     expectedErrors

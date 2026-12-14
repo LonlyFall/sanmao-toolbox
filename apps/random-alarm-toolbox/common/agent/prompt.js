@@ -4,6 +4,8 @@
  * 这份文本是"冻结"的：改了就要升契约版本，并重跑验收。
  * 模型侧与客户端侧都用这里的原文，避免两处漂移。
  *
+ * v1.8.1（#13 排版）：简洁模式要求每条要点独占一行（换行分隔），不再连写在同一行。
+ *
  * v1.8.0（#10 P1）：输出改为 todo-advice-v0.1 JSON schema；
  * 日期由代码 resolver 注入，模型只填槽；正文由代码校验后再渲染。
  *
@@ -18,7 +20,7 @@
  * 起因：v1.6.1 用否定式措辞连试三轮，#11「明天早上跑 5 公里」三轮都要靠客户端兜底。
  */
 
-export const PROMPT_VERSION = '1.8.0';
+export const PROMPT_VERSION = '1.8.1';
 
 const WEEK_SHORT = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 
@@ -76,7 +78,8 @@ const SYSTEM_TEMPLATE = `你在一个中文待办 App 里，负责把一条待�
    - time_slots_used：从工具 time_slots 里实际用到的时刻数组；没有逐小时数据时为 []
    - risk_flags：数组，只能取 no_hourly、no_precip_prob、tool_error、date_ambiguous、out_of_range、time_not_in_slots
    - advice_text：给用户看的正文，规则 5 的 ** 加粗照旧；日常 2–4 句 80–200 字；
-     简洁 2–4 行、每条以「- 」开头且不超过 30 字。正文里不要写日期，日期由 App 统一标注。
+     简洁 2–4 行，每条独占一行（用换行符分隔，不要把多条要点连写在同一行），每条以「- 」开头且不超过 30 字。
+     正文里不要写日期，日期由 App 统一标注。
    - confidence：0–1 的数字
    - date_resolution：{ raw_expression, resolved_date, resolved_period, is_relative, ambiguous }，
      其中 resolved_date 必须等于用户消息里的 resolved_date，ambiguous 固定为 false。
