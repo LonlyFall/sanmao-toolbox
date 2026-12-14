@@ -11,7 +11,9 @@ const DEFAULT_CONFIG = {
   modelBase: '',
   modelName: 'qwen3.5-9b',
   gatewayBase: '',
-  city: '广州'
+  city: '广州',
+  // 语气档：A 安全模板（默认）；B 灰度口语，默认关闭
+  adviceTone: 'A'
 };
 
 export const state = {

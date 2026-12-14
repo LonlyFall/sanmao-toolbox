@@ -1,13 +1,29 @@
 /**
- * ReAct 客户端（contract v1.0.0 §6–§7）
+ * 待办建议客户端（#10 P1）
  * ------------------------------------------------------------------
- * 只负责"发消息 → 处理 tool_calls → 回填 → 再发"，不碰 UI、不碰存储。
- * 传输层通过 postJSON 注入，因此既能在 App 里跑，也能在 Node 里做端到端测试。
+ * 代码主导：
+ *   1) classifyTodo 判断室内/户外；
+ *   2) resolveTodoDate 用代码算日期（待办日期优先，缺日期按今天）；
+ *   3) 户外由代码先查天气（不交给模型决定是否查）；
+ *   4) 模型只输出 todo-advice-v0.1 JSON schema；
+ *   5) 代码校验日期/字段/数值/钟点，失败走确定性降级模板；
+ *   6) 正文由代码渲染（A 安全模板默认，B 灰度语气默认关）。
+ *
+ * 不再把"是否调用工具"交给模型：日期与分类已经是确定性的，
+ * 模型乱调工具只会引入参数非法与漏查。
  */
 
-import { buildSystemPrompt, buildUserMessage, TOOLS, PROMPT_VERSION } from './prompt.js';
-import { sanitizeTimes, timesIn } from './times.js';
+import { buildSystemPrompt, buildUserMessage, PROMPT_VERSION } from './prompt.js';
 import { classifyTodo } from './intent.js';
+import { resolveTodoDate, addDays } from './date-resolver.js';
+import {
+  ADVICE_SCHEMA,
+  parseAdvice,
+  validateAdvice,
+  renderAdvice,
+  safeFallback,
+  clarifyText
+} from './advice.js';
 
 export const AGENT_ERRORS = {
   MODEL_UNREACHABLE: 'MODEL_UNREACHABLE',
@@ -37,6 +53,8 @@ function parseArgs(raw) {
  * @param {string} options.city
  * @param {string} options.today         YYYY-MM-DD
  * @param {string} options.weekday       星期X
+ * @param {'A'|'B'} [options.tone]       语气档：A 安全模板（默认），B 灰度口语
+ * @param {boolean} [options.jsonSchema] 是否启用 response_format（默认 true，失败自动退回）
  * @param {(url:string, body:any, timeoutMs:number) => Promise<any>} options.postJSON
  */
 export function createAgent(options) {
@@ -51,8 +69,6 @@ export function createAgent(options) {
     postJSON,
     modelTimeoutMs = 60000,
     toolTimeoutMs = 8000,
-    maxRounds = 3,
-    maxCallsPerRound = 2,
     log = () => {}
   } = options;
 
@@ -60,41 +76,51 @@ export function createAgent(options) {
     throw new Error('createAgent 需要注入 postJSON');
   }
 
+  const tone = options.tone === 'B' ? 'B' : 'A';
+  const jsonSchema = options.jsonSchema !== false;
+  const toneNote = tone === 'B'
+    ? '语气：自然口语，像朋友提醒；事实、日期与数值不得变化。'
+    : '语气：克制、清晰，像安全模板；先给结论，再给一两条可执行安排。';
+
   const systemMessage = {
     role: 'system',
-    content: buildSystemPrompt({ today, weekday, city, tz })
+    content: buildSystemPrompt({ today, weekday, city, tz }) + '\n\n' + toneNote
   };
 
-  async function callModel(messages, toolChoice = 'auto') {
+  async function callModel(messages, opts = {}) {
+    const body = {
+      model: modelName,
+      messages,
+      // 强制关闭思考：LM Studio 的开关会被重载重置，
+      // 实测 reasoning_effort=none 能让 reasoning_tokens 归零
+      reasoning_effort: 'none',
+      temperature: 0.5,
+      top_p: 0.8,
+      top_k: 20,
+      max_tokens: 1000,
+      stream: false,
+      chat_template_kwargs: { enable_thinking: false }
+    };
+    if (opts.schema && jsonSchema) {
+      body.response_format = { type: 'json_schema', json_schema: opts.schema };
+    }
+
+    const url = modelBase.replace(/\/+$/, '') + '/v1/chat/completions';
     let res;
     try {
-      res = await postJSON(
-        modelBase.replace(/\/+$/, '') + '/v1/chat/completions',
-        {
-          model: modelName,
-          messages,
-          tools: TOOLS,
-          tool_choice: toolChoice,
-          parallel_tool_calls: false,
-          // 强制关闭思考：LM Studio 的开关会被重载重置，
-          // 实测 reasoning_effort=none 能让 reasoning_tokens 归零
-          reasoning_effort: 'none',
-          temperature: 0.7,
-          top_p: 0.8,
-          top_k: 20,
-          max_tokens: 800,
-          stream: false,
-          chat_template_kwargs: { enable_thinking: false }
-        },
-        modelTimeoutMs
-      );
+      res = await postJSON(url, body, modelTimeoutMs);
     } catch (e) {
-      const code = e && e.name === 'AbortError' ? AGENT_ERRORS.MODEL_TIMEOUT
-        : e && e.status === 503 ? AGENT_ERRORS.MODEL_NOT_READY
-          : AGENT_ERRORS.MODEL_UNREACHABLE;
-      const err = new Error(e && e.message ? e.message : 'model request failed');
-      err.code = code;
-      throw err;
+      // 旧版 LM Studio 不认识 response_format：去掉后重试一次
+      if (body.response_format && e && e.status >= 400 && e.status < 500) {
+        delete body.response_format;
+        try {
+          res = await postJSON(url, body, modelTimeoutMs);
+        } catch (e2) {
+          throw normalizeModelError(e2);
+        }
+      } else {
+        throw normalizeModelError(e);
+      }
     }
 
     const choice = res && Array.isArray(res.choices) ? res.choices[0] : null;
@@ -104,6 +130,17 @@ export function createAgent(options) {
       throw err;
     }
     return choice;
+  }
+
+  function normalizeModelError(e) {
+    const code = e && e.name === 'AbortError' ? AGENT_ERRORS.MODEL_TIMEOUT
+      : e && e.status === 503 ? AGENT_ERRORS.MODEL_NOT_READY
+        : e && e.status === 400 ? AGENT_ERRORS.BAD_RESPONSE
+          : AGENT_ERRORS.MODEL_UNREACHABLE;
+    const err = new Error(e && e.message ? e.message : 'model request failed');
+    err.code = code;
+    err.status = e && e.status;
+    return err;
   }
 
   async function callTool(toolCall) {
@@ -147,8 +184,25 @@ export function createAgent(options) {
     }
   }
 
+  function weatherArgs(date, need, plan) {
+    return { city: plan.city, date, need };
+  }
+
+  async function prefetch(plan, date, need, trace) {
+    const call = {
+      id: 'call_prefetch_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      type: 'function',
+      function: { name: 'get_weather', arguments: JSON.stringify(weatherArgs(date, need, plan)) }
+    };
+    const { entry, payload } = await callTool(call);
+    entry.forced = true;
+    trace.toolCalls.push(entry);
+    return { call, payload };
+  }
+
   /**
    * 生成一条建议。
+   * @param {{title:string, note?:string, dueAt?:number}} todo
    * @returns {{ok:boolean, content:string, errorCode:string, trace:object}}
    */
   async function suggest(todo, opts = {}) {
@@ -158,132 +212,182 @@ export function createAgent(options) {
       toolCalls: [],
       latencyMs: 0,
       promptVersion: PROMPT_VERSION,
-      model: modelName
+      model: modelName,
+      tone,
+      action: 'advice',
+      schemaOk: true,
+      degraded: '',
+      riskFlags: [],
+      dateGuard: []
     };
+
     const plan = classifyTodo({ title: todo.title, note: todo.note, city, today });
     trace.classification = plan;
 
-    const payloads = [];
-    const notes = [];
-    let toolChoice = 'auto';
-    let prefetch = null;
+    const resolution = resolveTodoDate({
+      title: todo.title,
+      note: todo.note,
+      today,
+      dueAt: todo.dueAt
+    });
+    trace.dateResolution = resolution;
 
-    if (plan.mode === 'indoor') {
-      toolChoice = 'none';
-      notes.push('系统判断：这是室内事项，不要调用任何工具，直接给出建议。');
-    } else if (plan.mode === 'outdoor') {
-      if (plan.date) {
-        const args = { city: plan.city, date: plan.date, need: plan.need };
-        const call = {
-          id: 'call_prefetch_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
-          type: 'function',
-          function: { name: 'get_weather', arguments: JSON.stringify(args) }
-        };
-        const { entry, payload } = await callTool(call);
-        entry.forced = true;
-        trace.toolCalls.push(entry);
-        if (payload && payload.ok) payloads.push(payload);
-        trace.forcedWeather = true;
-        notes.push('系统已代查本次天气，结果在随后的工具消息里。直接使用该结果写建议，不要再调用 get_weather。');
-        toolChoice = 'none';
-        prefetch = { call, payload };
+    // 日期歧义（周末/过两天）：先查可查的候选日天气，再给澄清问句
+    if (resolution.ambiguous) {
+      const payloads = [];
+      if (plan.mode === 'outdoor') {
+        const latest = addDays(today, 2);
+        for (const d of resolution.candidates || []) {
+          if (d >= today && d <= latest) {
+            const { payload } = await prefetch(plan, d, plan.need, trace);
+            if (payload && payload.ok) payloads.push(payload);
+          }
+        }
+      }
+      trace.rounds = 0;
+      trace.action = 'clarify';
+      trace.riskFlags = ['date_ambiguous'];
+      trace.latencyMs = Date.now() - started;
+      return {
+        ok: true,
+        content: clarifyText({ resolver: resolution, payloads, tone }),
+        errorCode: '',
+        trace
+      };
+    }
+
+    // 户外：代码先查天气，模型不碰工具
+    const payloads = [];
+    let toolError = false;
+    let outOfRange = false;
+    let prefetched = null;
+
+    if (plan.mode === 'outdoor') {
+      const date = resolution.resolved_date;
+      const latest = addDays(today, 2);
+      if (date && date >= today && date <= latest) {
+        prefetched = await prefetch(plan, date, plan.need, trace);
+        if (prefetched.payload && prefetched.payload.ok) payloads.push(prefetched.payload);
+        else toolError = true;
       } else {
-        toolChoice = 'none';
-        notes.push('系统判断：该待办涉及户外活动，但日期超出可查询范围或无法确定（只能查今天起三天）。请直接说明查不到该日期的天气，不要编造，也不要调用工具。');
+        outOfRange = true;
       }
     }
 
-    const systemContent = notes.length
-      ? systemMessage.content + '\n\n' + notes.join('\n')
-      : systemMessage.content;
+    const notes = [];
+    if (plan.mode === 'indoor') {
+      notes.push('系统判断：室内事项，本次没有天气数据。advice_text 不要写天气数值。');
+    } else if (plan.mode === 'outdoor') {
+      if (payloads.length) {
+        notes.push('系统已代查天气，数据在随后的工具消息里；advice_text 只能使用这些数据。');
+      } else if (toolError) {
+        notes.push('系统尝试查询天气但失败了；advice_text 不要写天气数值或“已查询”。');
+      } else {
+        notes.push('待办日期超出可查的三天范围；advice_text 不要写天气数值，直说查不到。');
+      }
+    }
+
     const messages = [
-      { role: 'system', content: systemContent },
-      { role: 'user', content: buildUserMessage({ title: todo.title, note: todo.note, mode: opts.mode }) }
+      { role: 'system', content: notes.length ? systemMessage.content + '\n\n' + notes.join('\n') : systemMessage.content },
+      {
+        role: 'user',
+        content: buildUserMessage({
+          title: todo.title,
+          note: todo.note,
+          mode: opts.mode,
+          resolution,
+          today
+        })
+      }
     ];
 
-    if (prefetch) {
-      messages.push({ role: 'assistant', content: '', tool_calls: [prefetch.call] });
-      messages.push({ role: 'tool', tool_call_id: prefetch.call.id, content: JSON.stringify(prefetch.payload) });
+    if (prefetched) {
+      messages.push({ role: 'assistant', content: '', tool_calls: [prefetched.call] });
+      messages.push({ role: 'tool', tool_call_id: prefetched.call.id, content: JSON.stringify(prefetched.payload) });
     }
 
-    for (let round = 0; round < maxRounds; round += 1) {
+    // 第一次结构化调用
+    let choice;
+    try {
       trace.rounds += 1;
+      choice = await callModel(messages, { schema: ADVICE_SCHEMA });
+    } catch (e) {
+      trace.latencyMs = Date.now() - started;
+      log('[agent] model failed', e.code, e.message);
+      return { ok: false, content: '', errorCode: e.code || AGENT_ERRORS.MODEL_UNREACHABLE, trace };
+    }
 
-      let choice;
+    let parsed = parseAdvice(choice.message.content);
+
+    // JSON 不合法：用同一条 schema 修复一次
+    if (!parsed.ok) {
+      messages.push({ role: 'assistant', content: String(choice.message.content || '') });
+      messages.push({
+        role: 'user',
+        content: '上面的回答不是合法 JSON。请只输出一个符合 todo-advice-v0.1 的 JSON 对象，不要代码块，不要额外文字。'
+      });
       try {
-        choice = await callModel(messages, toolChoice);
+        trace.rounds += 1;
+        choice = await callModel(messages, { schema: ADVICE_SCHEMA });
+        parsed = parseAdvice(choice.message.content);
       } catch (e) {
         trace.latencyMs = Date.now() - started;
-        log('[agent] model failed', e.code, e.message);
         return { ok: false, content: '', errorCode: e.code || AGENT_ERRORS.MODEL_UNREACHABLE, trace };
       }
+    }
 
-      const toolCalls = Array.isArray(choice.message.tool_calls) ? choice.message.tool_calls : [];
-
-      if (!toolCalls.length) {
-        let content = String(choice.message.content || '').trim();
-
-        // 时刻兜底：只查过天气时才管，且用户自己写的时间不算越界
-        if (payloads.length && content) {
-          const allowed = new Set();
-          payloads.forEach((p) => {
-            const hours = p && Array.isArray(p.hourly) ? p.hourly : [];
-            hours.forEach((h) => {
-              if (h && h.time) allowed.add(String(h.time));
-            });
-          });
-          timesIn(String(todo.title || '') + ' ' + String(todo.note || '')).forEach((t) => allowed.add(t));
-
-          const guarded = sanitizeTimes(content, allowed);
-          if (guarded.replaced.length) {
-            trace.timeGuard = guarded.replaced;
-            content = guarded.content;
-          }
-        }
-
-        // 没调过工具却给出天气数值或"已为您查询"——属于编造，宁可不显示
-        if (!payloads.length && content) {
-          const claimsWeather = /(℃|°C|％|%)/.test(content);
-          const claimsQueried = /(已为您查询|已查询|我已查|查到.*天气)/.test(content) &&
-            !/(没|未|无法|不能)(有|能)?查到/.test(content);
-          if (claimsWeather || claimsQueried) {
-            trace.latencyMs = Date.now() - started;
-            trace.noDataClaim = true;
-            return { ok: false, content: '', errorCode: AGENT_ERRORS.NO_WEATHER_DATA, trace };
-          }
-        }
-
-        trace.latencyMs = Date.now() - started;
-        return { ok: true, content, errorCode: '', trace };
-      }
-
-      // 已经到最后一轮还在要工具：不再给机会，直接兜底
-      if (round === maxRounds - 1) {
-        trace.latencyMs = Date.now() - started;
-        return { ok: false, content: '', errorCode: AGENT_ERRORS.MAX_ROUNDS, trace };
-      }
-
-      messages.push({
-        role: 'assistant',
-        content: choice.message.content || '',
-        tool_calls: toolCalls
+    let content = '';
+    if (!parsed.ok) {
+      trace.schemaOk = false;
+      trace.degraded = 'schema_invalid';
+      content = safeFallback({ resolver: resolution, plan, payloads, title: todo.title, code: 'schema_invalid' });
+    } else {
+      trace.adviceJson = parsed.json;
+      const check = validateAdvice({
+        json: parsed.json,
+        resolver: resolution,
+        plan,
+        payloads,
+        title: todo.title,
+        note: todo.note
       });
+      trace.schemaOk = check.schemaValid !== false;
+      trace.riskFlags = check.riskFlags || [];
+      trace.timeGuard = check.timeGuard || [];
+      trace.dateGuard = check.dateGuard || [];
+      trace.modelDate = parsed.json.date_resolution && parsed.json.date_resolution.resolved_date;
+      trace.modelDateField = parsed.json.date;
 
-      for (let i = 0; i < toolCalls.length && i < maxCallsPerRound; i += 1) {
-        const tc = toolCalls[i];
-        const { entry, payload } = await callTool(tc);
-        trace.toolCalls.push(entry);
-        if (payload && payload.ok) payloads.push(payload);
-        messages.push({
-          role: 'tool',
-          tool_call_id: tc.id || `call_${trace.toolCalls.length}`,
-          content: JSON.stringify(payload)
-        });
+      if (check.errorCode === AGENT_ERRORS.NO_WEATHER_DATA) {
+        trace.latencyMs = Date.now() - started;
+        trace.noDataClaim = true;
+        return { ok: false, content: '', errorCode: AGENT_ERRORS.NO_WEATHER_DATA, trace };
       }
+
+      if (!check.ok) {
+        trace.degraded = check.degraded || 'schema_invalid';
+        content = safeFallback({
+          resolver: resolution,
+          plan,
+          payloads,
+          title: todo.title,
+          code: trace.degraded
+        });
+      } else {
+        trace.degraded = check.degraded || '';
+        content = renderAdvice({ tone, resolver: resolution, adviceText: check.adviceText });
+      }
+    }
+
+    // 最后一道：正文不合法或空 → 确定性模板
+    if (!content || /^\s*[{[]/.test(content)) {
+      trace.schemaOk = false;
+      if (!trace.degraded) trace.degraded = 'format_invalid';
+      content = safeFallback({ resolver: resolution, plan, payloads, title: todo.title, code: trace.degraded });
     }
 
     trace.latencyMs = Date.now() - started;
-    return { ok: false, content: '', errorCode: AGENT_ERRORS.MAX_ROUNDS, trace };
+    return { ok: true, content, errorCode: '', trace };
   }
 
   return { suggest };

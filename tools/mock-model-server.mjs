@@ -102,6 +102,12 @@ function todoText(messages) {
   return String(user.content || '').replace(/^待办：/, '').split('\n')[0].trim();
 }
 
+function systemResolved(messages) {
+  const user = messages.find((m) => m.role === 'user');
+  const m = user && /resolved_date:\s*(\d{4}-\d{2}-\d{2})/.exec(user.content || '');
+  return m ? m[1] : '';
+}
+
 function lastToolPayload(messages) {
   for (let i = messages.length - 1; i >= 0; i--) {
     if (messages[i].role === 'tool') {
@@ -209,12 +215,40 @@ const server = http.createServer(async (req, res) => {
   const city = systemCity(messages);
   const payload = lastToolPayload(messages);
 
-  // 第二轮：已经拿到工具结果，直接出文本
+  // 结构化输出（#10 P1）：模型只填 JSON schema
+  if (body.response_format) {
+    const resolved = systemResolved(messages) || today;
+    const text = payload ? finalText(todo, payload, city) : indoorText(todo);
+    const slots = payload && Array.isArray(payload.hourly)
+      ? payload.hourly.map((h) => h && h.time).filter(Boolean)
+      : [];
+    const advice = {
+      schema_version: 'todo-advice-v0.1',
+      need_weather: !!payload,
+      date: resolved,
+      city: payload ? city : '',
+      time_slots_used: slots,
+      risk_flags: [],
+      advice_text: text,
+      confidence: 0.9,
+      date_resolution: {
+        raw_expression: 'mock',
+        resolved_date: resolved,
+        resolved_period: 'unspecified',
+        is_relative: true,
+        ambiguous: false
+      }
+    };
+    return send(res, 200, completion({ role: 'assistant', content: JSON.stringify(advice) }, 'stop'));
+  }
+
+  // 旧协议（带 tools 的 ReAct）：第二轮已经拿到工具结果，直接出文本
   if (payload) {
     return send(res, 200, completion({ role: 'assistant', content: finalText(todo, payload, city) }, 'stop'));
   }
 
-  const needsTool = OUTDOOR.test(todo) && BEHAVIOR !== 'no-tool';
+  const needsTool = OUTDOOR.test(todo) && BEHAVIOR !== 'no-tool' &&
+    Array.isArray(body.tools) && body.tools.length > 0;
 
   if (needsTool) {
     const date = resolveDate(todo, today);

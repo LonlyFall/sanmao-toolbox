@@ -1,0 +1,319 @@
+/**
+ * 日期归一（#10 P1）
+ * ------------------------------------------------------------------
+ * 日期由代码算，模型只填 schema：
+ *   - 待办自己的日期（dueAt）优先；
+ *   - 没有待办日期时按原文解析；
+ *   - 原文没有日期时默认今天，并标记 dateSource='default'，由渲染层在文案里标明。
+ *
+ * 时区固定 Asia/Shanghai（+08:00）。只做日期与半天/钟点，不做多轮。
+ */
+
+const WEEK_CN = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+const WEEK_MAP = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 日: 0, 天: 0 };
+const DAYPART = '(凌晨|清晨|早上|上午|中午|午后|下午|傍晚|晚上|夜里)';
+const CLOCK = '(?:\\s*(\\d{1,2})点(半)?(?:\\s*(\\d{1,2})分)?)?';
+const TZ_OFFSET_MS = 8 * 3600 * 1000;
+
+export function addDays(iso, n) {
+  const d = new Date(iso + 'T12:00:00Z');
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+export function weekdayCn(iso) {
+  return WEEK_CN[new Date(iso + 'T12:00:00Z').getUTCDay()];
+}
+
+function safeToday(today) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(String(today || ''))
+    ? String(today)
+    : new Date(Date.now() + TZ_OFFSET_MS).toISOString().slice(0, 10);
+}
+
+function pad(n) {
+  return String(n).padStart(2, '0');
+}
+
+function daypartPeriod(daypart, hour, half, minute) {
+  const word = String(daypart || '');
+  if (hour !== undefined && hour !== null && hour !== '') {
+    let h = Number(hour);
+    if (/下午|傍晚|晚上|夜里/.test(word) && h < 12) h += 12;
+    if (/凌晨/.test(word) && h === 12) h = 0;
+    if (h < 0 || h >= 24) return '';
+    const mm = half === '半' ? 30 : (minute ? Number(minute) : 0);
+    if (mm < 0 || mm >= 60) return '';
+    return pad(h) + ':' + pad(mm);
+  }
+  if (!word) return '';
+  if (/凌晨|清晨|早上|上午/.test(word)) return 'morning';
+  if (/中午/.test(word)) return 'noon';
+  if (/午后|下午/.test(word)) return 'afternoon';
+  if (/傍晚|晚上|夜里/.test(word)) return 'evening';
+  return '';
+}
+
+function monthDayDate(today, md) {
+  const year = Number(today.slice(0, 4));
+  const mm = String(md[1]).padStart(2, '0');
+  const dd = String(md[2]).padStart(2, '0');
+  let y = year;
+  let iso = y + '-' + mm + '-' + dd;
+  if (iso < today) y += 1;
+  iso = y + '-' + mm + '-' + dd;
+  // 2 月 29 日只在闰年成立，继续往后找到有效年份
+  for (let i = 0; i < 8; i += 1) {
+    const d = new Date(iso + 'T12:00:00Z');
+    if (d.getUTCMonth() + 1 === Number(mm) && d.getUTCDate() === Number(dd)) break;
+    y += 1;
+    iso = y + '-' + mm + '-' + dd;
+  }
+  return iso;
+}
+
+function weekdayTarget(today, prefix, ch, withClock, clock, half, minute) {
+  const target = WEEK_MAP[ch];
+  if (target === undefined) return null;
+  let delta = (target - new Date(today + 'T12:00:00Z').getUTCDay() + 7) % 7;
+  if (prefix === '下') delta += 7;
+  return {
+    date: addDays(today, delta),
+    period: daypartPeriod('', clock, half, minute)
+  };
+}
+
+function weekendCandidates(today, prefix) {
+  const dow = new Date(today + 'T12:00:00Z').getUTCDay();
+  let delta = (6 - dow + 7) % 7; // 周六
+  if (prefix === '下') delta += 7;
+  return [addDays(today, delta), addDays(today, delta + 1)];
+}
+
+/**
+ * 从一句话里抽日期表达（导出供测试/报告用）。
+ * @returns {{raw:string, date:string, period:string, ambiguous:boolean, candidates:string[], isRelative:boolean, kind:string}|null}
+ */
+export function extractExpression(text, today) {
+  const s = String(text || '');
+  const base = safeToday(today);
+
+  let m = /(\d{4}-\d{2}-\d{2})(?:[ T](\d{1,2}):(\d{2}))?/.exec(s);
+  if (m) {
+    return {
+      raw: m[0].trim(),
+      date: m[1],
+      period: m[2] ? pad(Number(m[2])) + ':' + m[3] : '',
+      ambiguous: false,
+      candidates: [],
+      isRelative: false,
+      kind: 'absolute'
+    };
+  }
+
+  m = new RegExp('(\\d{1,2})月(\\d{1,2})[日号]\\s*' + DAYPART + '?' + CLOCK).exec(s);
+  if (m) {
+    return {
+      raw: m[0].trim(),
+      date: monthDayDate(base, [m[0], m[1], m[2]]),
+      period: daypartPeriod(m[3], m[4], m[5], m[6]),
+      ambiguous: false,
+      candidates: [],
+      isRelative: false,
+      kind: 'month_day'
+    };
+  }
+
+  m = /(大后天)/.exec(s);
+  if (m) {
+    return { raw: m[1], date: addDays(base, 3), period: '', ambiguous: false, candidates: [], isRelative: true, kind: 'day_after_3' };
+  }
+  m = /(后儿个)/.exec(s);
+  if (m) {
+    return { raw: m[1], date: addDays(base, 3), period: '', ambiguous: false, candidates: [], isRelative: true, kind: 'day_after_3' };
+  }
+
+  m = new RegExp('(后天)' + DAYPART + '?' + CLOCK).exec(s);
+  if (m) {
+    return {
+      raw: m[0].trim(),
+      date: addDays(base, 2),
+      period: daypartPeriod(m[2], m[3], m[4], m[5]),
+      ambiguous: false,
+      candidates: [],
+      isRelative: true,
+      kind: 'day_after'
+    };
+  }
+
+  m = new RegExp('(明天|明儿|明日|明早|明晚)' + DAYPART + '?' + CLOCK).exec(s);
+  if (m) {
+    const implied = m[1] === '明早' ? '早上' : m[1] === '明晚' ? '晚上' : '';
+    return {
+      raw: m[0].trim(),
+      date: addDays(base, 1),
+      period: daypartPeriod(m[2] || implied, m[3], m[4], m[5]),
+      ambiguous: false,
+      candidates: [],
+      isRelative: true,
+      kind: 'tomorrow'
+    };
+  }
+
+  m = new RegExp('(今天|今晚|今儿|今日)' + DAYPART + '?' + CLOCK).exec(s);
+  if (m) {
+    const implied = m[1] === '今晚' ? '晚上' : '';
+    const word = m[2] || implied;
+    let period = daypartPeriod(word, m[3], m[4], m[5]);
+    if (!period) period = m[1] === '今天' || m[1] === '今日' ? 'daytime_unspecified' : 'unspecified';
+    return {
+      raw: m[0].trim(),
+      date: base,
+      period,
+      ambiguous: false,
+      candidates: [],
+      isRelative: true,
+      kind: 'today'
+    };
+  }
+
+  m = /(下|这|本)?周末/.exec(s);
+  if (m) {
+    return {
+      raw: m[0],
+      date: '',
+      period: '',
+      ambiguous: true,
+      candidates: weekendCandidates(base, m[1] || ''),
+      isRelative: true,
+      kind: 'weekend'
+    };
+  }
+
+  m = /(过两天)/.exec(s);
+  if (m) {
+    return {
+      raw: m[1],
+      date: '',
+      period: '',
+      ambiguous: true,
+      candidates: [addDays(base, 2), addDays(base, 3)],
+      isRelative: true,
+      kind: 'vague_range'
+    };
+  }
+
+  m = new RegExp('(下|这|本)?(?:周|星期|礼拜)([一二三四五六日天])' + DAYPART + '?' + CLOCK).exec(s);
+  if (m) {
+    const hit = weekdayTarget(base, m[1] || '', m[2], true, m[4], m[5], m[6]);
+    if (hit) {
+      return {
+        raw: m[0].trim(),
+        date: hit.date,
+        period: daypartPeriod(m[3], m[4], m[5], m[6]),
+        ambiguous: false,
+        candidates: [],
+        isRelative: true,
+        kind: 'weekday'
+      };
+    }
+  }
+
+  m = new RegExp(DAYPART + CLOCK).exec(s);
+  if (m) {
+    return {
+      raw: m[0].trim(),
+      date: '',
+      period: daypartPeriod(m[1], m[2], m[3], m[4]),
+      ambiguous: false,
+      candidates: [],
+      isRelative: true,
+      kind: 'period_only'
+    };
+  }
+
+  return null;
+}
+
+/**
+ * 权威日期归一。
+ * @param {object} input
+ * @param {string} input.title  待办标题
+ * @param {string} [input.note] 补充
+ * @param {string} input.today  YYYY-MM-DD（Asia/Shanghai）
+ * @param {number} [input.dueAt] 待办自己的时间戳（毫秒）
+ */
+export function resolveTodoDate({ title, note, today, dueAt } = {}) {
+  const base = safeToday(today);
+  const text = String(title || '') + ' ' + String(note || '');
+  const expr = extractExpression(text, base);
+
+  const due = Number(dueAt) > 0 ? new Date(Number(dueAt) + TZ_OFFSET_MS).toISOString().slice(0, 10) : '';
+  if (due) {
+    return {
+      raw_expression: '(待办日期)',
+      resolved_date: due,
+      resolved_period: expr && expr.period ? expr.period : 'unspecified',
+      ambiguous: false,
+      need_clarification: false,
+      candidates: [],
+      is_relative: !!(expr && expr.isRelative),
+      dateSource: 'todo',
+      timezone: 'Asia/Shanghai',
+      today: base
+    };
+  }
+
+  if (expr && expr.ambiguous) {
+    return {
+      raw_expression: expr.raw,
+      resolved_date: null,
+      resolved_period: expr.period || 'unspecified',
+      ambiguous: true,
+      need_clarification: true,
+      candidates: expr.candidates,
+      is_relative: true,
+      dateSource: 'text',
+      timezone: 'Asia/Shanghai',
+      today: base
+    };
+  }
+
+  if (expr) {
+    return {
+      raw_expression: expr.raw,
+      resolved_date: expr.kind === 'period_only' ? base : expr.date,
+      resolved_period: expr.period || 'unspecified',
+      ambiguous: false,
+      need_clarification: false,
+      candidates: [],
+      is_relative: expr.isRelative,
+      dateSource: expr.kind === 'period_only' ? 'default' : 'text',
+      timezone: 'Asia/Shanghai',
+      today: base
+    };
+  }
+
+  return {
+    raw_expression: '(无日期)',
+    resolved_date: base,
+    resolved_period: 'unspecified',
+    ambiguous: false,
+    need_clarification: false,
+    candidates: [],
+    is_relative: true,
+    dateSource: 'default',
+    timezone: 'Asia/Shanghai',
+    today: base
+  };
+}
+
+/** 给提示词注入用的三天对照表 */
+export function dateTable(today, days = 3) {
+  const list = [];
+  for (let i = 0; i < days; i += 1) {
+    const d = addDays(today, i);
+    list.push(d + ' ' + weekdayCn(d));
+  }
+  return list.join('、');
+}

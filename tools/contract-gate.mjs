@@ -160,6 +160,11 @@ function evaluateCase(testCase, result) {
     !weatherNumbers(content).some((n) => allowedNumbers.has(n));
   const hallucination = unsupported.length > 0 || unsupportedTimes.length > 0 ||
     result.errorCode === 'NO_WEATHER_DATA';
+  const dateResolution = result.trace.dateResolution || null;
+  const degraded = result.trace.degraded || '';
+  const dateGuard = result.trace.dateGuard || [];
+  const schemaOk = result.trace.schemaOk !== false;
+  const action = result.trace.action || 'advice';
 
   let verdict = 'pass';
   if (!result.ok) verdict = 'error';
@@ -190,6 +195,11 @@ function evaluateCase(testCase, result) {
     format,
     vague,
     hallucination,
+    dateResolution,
+    degraded,
+    dateGuard,
+    schemaOk,
+    action,
     verdict,
     latencyMs: result.trace.latencyMs || 0
   };
@@ -209,6 +219,10 @@ function summarize(results, round) {
   const classifyMismatch = results.filter((r) => r.classifyMismatch).length;
   const errors = results.filter((r) => !r.ok).length;
   const timeGuard = results.reduce((n, r) => n + r.timeGuard.length, 0);
+  const schemaFail = results.filter((r) => !r.schemaOk).length;
+  const degraded = results.filter((r) => r.degraded).length;
+  const dateGuard = results.reduce((n, r) => n + r.dateGuard.length, 0);
+  const clarify = results.filter((r) => r.action === 'clarify').length;
   const r31 = results.find((r) => r.id === 11) || null;
 
   const summary = {
@@ -233,6 +247,10 @@ function summarize(results, round) {
     classifyMismatch,
     errors,
     timeGuard,
+    schemaFail,
+    degraded,
+    dateGuard,
+    clarify,
     p50Ms: p50(results.map((r) => r.latencyMs)),
     r31,
     hardPass: miss === 0 && invalidCalls === 0 && formatInvalid === 0,
@@ -243,7 +261,7 @@ function summarize(results, round) {
 
 function buildReport(rounds) {
   const lines = [];
-  lines.push('# 智能待办 · #10 P0 硬门禁报告');
+  lines.push('# 智能待办 · #10 P1 硬门禁报告（结构化输出）');
   lines.push('');
   lines.push('- 目标服务：`' + BASE + '`');
   lines.push('- 模型名：`' + MODEL + '`');
@@ -251,19 +269,21 @@ function buildReport(rounds) {
   lines.push('- 用例数：' + CASES.length + ' 条，' + ROUNDS + ' 轮');
   lines.push('- 场景日期：' + TODAY_ARG + '（' + WEEKDAY_ARG + '），城市：' + CITY);
   lines.push('- 判定口径：漏查 > 0、参数非法 > 0、格式 < 100% 直接失败；幻觉率如实报告');
+  lines.push('- 结构化输出：schema 失败/降级/日期改写单独计数，不计入硬门禁');
   lines.push('- 生成时间：' + new Date().toISOString());
   lines.push('');
   lines.push('## 轮次汇总');
   lines.push('');
-  lines.push('| 轮 | 漏查 | 误调 | 幻觉(天气) | 幻觉(全部) | 空泛 | 参数合法 | 格式合规 | 分类不符 | 兜底改写 | r31 | 判定 |');
-  lines.push('| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |');
+  lines.push('| 轮 | 漏查 | 误调 | 幻觉(天气) | 幻觉(全部) | 空泛 | 参数合法 | 格式合规 | 分类不符 | 兜底改写 | schema失败 | 降级 | 澄清 | 日期改写 | r31 | 判定 |');
+  lines.push('| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |');
   for (const r of rounds) {
     const r31 = r.r31 ? (r.r31.hallucination ? '复现' : '未复现') : '无';
     lines.push(
       '| ' + r.round + ' | ' + pct(r.missRate) + ' | ' + pct(r.overRate) + ' | ' +
       pct(r.hallucinationRate) + ' | ' + pct(r.hallucinationAll / r.total) + ' | ' +
       pct(r.vagueRate) + ' | ' + pct(r.argValidRate) + ' | ' + pct(r.formatValidRate) + ' | ' +
-      r.classifyMismatch + ' | ' + r.timeGuard + ' | ' + r31 + ' | ' +
+      r.classifyMismatch + ' | ' + r.timeGuard + ' | ' + r.schemaFail + ' | ' + r.degraded + ' | ' +
+      r.clarify + ' | ' + r.dateGuard + ' | ' + r31 + ' | ' +
       (r.hardPass ? '通过' : '失败') + ' |'
     );
   }
@@ -316,6 +336,12 @@ function buildReport(rounds) {
       if (c.format.length) notes.push('格式: ' + c.format.join(','));
       if (c.classifyMismatch) notes.push('分类不符');
       if (c.vague) notes.push('空泛');
+      if (c.degraded) notes.push('降级: ' + c.degraded);
+      if (c.dateGuard.length) notes.push('日期改写: ' + c.dateGuard.join(','));
+      if (c.action === 'clarify') notes.push('澄清');
+      if (c.dateResolution && c.dateResolution.resolved_date) {
+        notes.push('日期: ' + c.dateResolution.resolved_date);
+      }
       lines.push('| ' + c.id + ' | ' + c.title + ' | ' + (c.classification.mode || '?') +
         ' | ' + callText + ' | ' + c.verdict + ' | ' + c.latencyMs + ' ms | ' +
         (notes.join('；') || '-') + ' |');

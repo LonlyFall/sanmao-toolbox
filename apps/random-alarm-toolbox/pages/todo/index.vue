@@ -276,11 +276,12 @@ export default {
         city: cfg.city || '广州',
         today: isoLocal(now),
         weekday: WEEK[now.getDay()],
+        tone: cfg.adviceTone === 'B' ? 'B' : 'A',
         postJSON
       });
 
       const r = await agent.suggest(
-        { title: todo.title, note: todo.note },
+        { title: todo.title, note: todo.note, dueAt: todo.dueAt },
         { mode: todo.mode === 'compact' ? 'compact' : 'daily' }
       );
 

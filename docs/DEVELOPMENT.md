@@ -1,7 +1,7 @@
 # 开发手册
 
 > 写给**接手的人或自动化代理**：照这一页就能构建、验证、发版，不依赖聊天记录。
-> 最后更新：2026-12-14，对应 App 1.2.0 / 契约 v1.7.2。
+> 最后更新：2026-12-14，对应 App 1.2.0 / 契约 v1.8.0（#10 P1 结构化输出）。
 
 ---
 
@@ -82,6 +82,8 @@ node test\syntax-check.mjs        # 全部 .js/.vue 语法，期望 "0 syntax er
 node test\algorithm.test.mjs      # 随机抽样算法
 node test\auth-store.test.mjs     # 登录态存储与表单校验
 node test\user-api.test.mjs       # 登录全流程（临时网关，端口 7803）
+node test\date-resolver.test.mjs  # 日期归一 32 条 + 边界，期望 PASS 44
+node test\advice.test.mjs         # 结构化校验/降级/渲染，期望 PASS 29
 
 cd %MMBOX_HOME%
 node tools\times.test.mjs         # 时刻兜底 12 项，期望 "PASS 12  FAIL 0"
@@ -103,14 +105,21 @@ node tools\tool-gateway.mjs --port 7801 --fixture    # 固定 fixture，调试�
 ### 3.5 契约验收（打真模型）
 
 ```powershell
+# 20 条硬门禁（结构化输出 + 天气/幻觉/参数/格式）
+node tools\contract-gate.mjs --rounds 3 --out docs\reports\contract-gate-p1-r1-r3.md
+
+# 日期专项 32 条（resolver 映射 100% 才算通过）
+node tools\date-gate.mjs --rounds 3 --out docs\reports\date-gate-p1-r1-r3.md
+
+# 旧版自由文本契约脚本（保留兼容）
 node tools\contract-test.mjs --base http://127.0.0.1:1234 --model qwen3.5-9b `
   --out docs\reports\contract-qwen-rNN.md
 ```
 
-参数：`--base` 模型地址、`--model` 模型名、`--prompt <副本>` 测未合并的提示词、`--timeout` 单条超时。
+参数：`--base` 模型地址、`--model` 模型名、`--rounds` 轮数、`--timeout` 单条超时；日期专项可用 `--set` 指向自定义评测集。
 退出码：`0` 通过 / `1` 不通过 / `2` 执行异常。
 
-**验收流程见 `docs/EXPERIMENT.md`**，每轮编号顺延（当前已用到 r31，下一轮 r32–r34）。
+**验收流程见 `docs/EXPERIMENT.md`**。P0 已完成 r32–r34；P1 的 20 条硬门禁与 32 条日期专项都已各跑 3 轮，报告在 `docs/reports/`。改动提示词、schema 或 resolver 后必须重跑，不沿用旧结论。
 
 ---
 
@@ -187,7 +196,9 @@ node tools\contract-test.mjs --base http://127.0.0.1:1234 --model qwen3.5-9b `
 
 ## 八、模型侧现状（避免重复劳动）
 
-**不要再用"加一条禁令"的办法改提示词。** 已用三轮数据证明无效：
+**P1 起改为代码主导的结构化输出，不要退回“加禁令”路线。** 日期由 `date-resolver.js` 算，模型只填 `todo-advice-v0.1` JSON；`advice.js` 校验日期/数值/钟点，失败走确定性模板；`client.js` 负责代码预查天气。语气 A（安全模板）默认，B 为灰度档（`adviceTone:'B'`），默认关闭。
+
+已经用三轮数据证明“加禁令”无效：
 
 | 改动类型 | 结果 |
 | --- | --- |
@@ -195,7 +206,5 @@ node tools\contract-test.mjs --base http://127.0.0.1:1234 --model qwen3.5-9b `
 | 改数据形状（给 `time_slots` 白名单） | 兜底次数 5/60 → 0/60，一次成功 |
 | 补语义边界 | 有效但不稳，容易引出新问题 |
 
-当前结论：**产品层可用（兜底 + 无数据拦截），模型层已通过三轮验收**（r29–r31 漏查 0%、兜底 0 次）。
+P1 验收结果（2026-12-14）：20 条硬门禁 3 轮全绿（漏查/幻觉/参数/格式 0 问题），32 条日期专项 3 轮映射 100%；室内“今晚=次日”由日期锚点 + 日期校验兜住。报告见 `docs/reports/contract-gate-p1-r1-r3.md` 与 `docs/reports/date-gate-p1-r1-r3.md`。
 剩余不确定项见 issue #10「困境」与 #9（定性表述）。
-
-路线建议（issue #10 第四节）：A 把"该不该查"前置到代码 → C 扩用例到 100+ → B 结构化输出。
