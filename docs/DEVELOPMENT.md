@@ -108,7 +108,7 @@ node tools\tool-gateway.mjs --port 7801 --fixture    # 固定 fixture，调试�
 # 20 条硬门禁（结构化输出 + 天气/幻觉/参数/格式）
 node tools\contract-gate.mjs --rounds 3 --out docs\reports\contract-gate-p1-r1-r3.md
 
-# 日期专项 32 条（resolver 映射 100% 才算通过）
+# 日期专项 32 条（v0.1.1：日期映射 + clarify/默认当天语义）
 node tools\date-gate.mjs --rounds 3 --out docs\reports\date-gate-p1-r1-r3.md
 
 # 旧版自由文本契约脚本（保留兼容）
@@ -206,5 +206,5 @@ node tools\contract-test.mjs --base http://127.0.0.1:1234 --model qwen3.5-9b `
 | 改数据形状（给 `time_slots` 白名单） | 兜底次数 5/60 → 0/60，一次成功 |
 | 补语义边界 | 有效但不稳，容易引出新问题 |
 
-P1 验收结果（2026-12-14）：20 条硬门禁 3 轮全绿（漏查/幻觉/参数/格式 0 问题），32 条日期专项 3 轮映射 100%；室内“今晚=次日”由日期锚点 + 日期校验兜住。报告见 `docs/reports/contract-gate-p1-r1-r3.md` 与 `docs/reports/date-gate-p1-r1-r3.md`。
+P1 验收结果（2026-12-14）：20 条硬门禁 3 轮全绿（漏查/幻觉/参数/格式 0 问题），32 条日期专项（v0.1.1）3 轮映射与语义 100%；室内“今晚=次日”由日期锚点 + 日期校验兜住。报告见 `docs/reports/contract-gate-p1-r1-r3.md` 与 `docs/reports/date-gate-p1-r1-r3.md`。
 剩余不确定项见 issue #10「困境」与 #9（定性表述）。

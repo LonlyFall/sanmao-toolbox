@@ -26,7 +26,7 @@ const BASE = argOf('--base', 'http://127.0.0.1:1234').replace(/\/+$/, '');
 const MODEL = argOf('--model', 'qwen3.5-9b');
 const ROUNDS = Math.max(1, Number(argOf('--rounds', '3')) || 3);
 const TIMEOUT = Number(argOf('--timeout', '60000')) || 60000;
-const SET = argOf('--set', 'C:\\Users\\user\\OpenBot\\Shared\\sanmao-issue10-p1\\date-evalset-v0.1.jsonl');
+const SET = argOf('--set', 'C:\\Users\\user\\OpenBot\\Shared\\sanmao-issue10-p1\\date-evalset-v0.1.1.jsonl');
 const OUT = argOf('--out', path.join('docs', 'reports', 'date-gate-p1.md'));
 const WEEKDAYS = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
 const CITY = '广州';
@@ -129,6 +129,18 @@ async function runRound(records, round) {
     const modelDateField = result.trace && result.trace.modelDateField;
     const fieldOk = !modelDateField || modelDateField === gold.resolved_date;
 
+    // v0.1.1 语义：overall_action / need_clarification / source / 默认当天标注 / 歧义澄清
+    const actionOk = got.overall_action === gold.overall_action;
+    const clarifyOk = got.need_clarification === gold.need_clarification;
+    const sourceMap = { text: 'todo_text', default: 'default_today', todo: 'todo_date' };
+    const sourceOk = !gold.source || sourceMap[got.dateSource] === gold.source;
+    const contentText = String(result.content || '');
+    const defaultLabeled = gold.source !== 'default_today' ||
+      (contentText.indexOf(String(gold.resolved_date)) >= 0 && contentText.indexOf('按今天') >= 0);
+    const ambiguousHandled = !gold.ambiguous ||
+      ((result.trace && result.trace.action === 'clarify') && /还是/.test(contentText));
+    const semanticsPass = mappingPass && actionOk && clarifyOk && sourceOk && defaultLabeled && ambiguousHandled;
+
     const item = {
       id: rec.id,
       input: rec.input,
@@ -138,6 +150,12 @@ async function runRound(records, round) {
       periodOk,
       ambiguousOk,
       mappingPass,
+      semanticsPass,
+      actionOk,
+      clarifyOk,
+      sourceOk,
+      defaultLabeled,
+      ambiguousHandled,
       ok: result.ok !== false,
       errorCode: result.errorCode || '',
       action: (result.trace && result.trace.action) || 'advice',
@@ -152,8 +170,9 @@ async function runRound(records, round) {
     };
     results.push(item);
     console.log(
-      (mappingPass ? '✓' : '✗') + ' ' + rec.id + ' ' + (got.resolved_date || 'null') + ' / ' +
+      (semanticsPass ? '✓' : '✗') + ' ' + rec.id + ' ' + (got.resolved_date || 'null') + ' / ' +
       (got.resolved_period || '?') + (got.ambiguous ? ' 歧义' : '') +
+      (semanticsPass ? '' : ' [语义]') +
       (schemaOk ? '' : ' [schema]') + (item.degraded ? ' [' + item.degraded + ']' : '') +
       '  ' + item.latencyMs + 'ms'
     );
@@ -163,9 +182,15 @@ async function runRound(records, round) {
     round,
     total: results.length,
     mappingPass: results.filter((r) => r.mappingPass).length,
+    semanticsPass: results.filter((r) => r.semanticsPass).length,
     dateFail: results.filter((r) => !r.dateOk).length,
     periodFail: results.filter((r) => !r.periodOk).length,
     ambiguousFail: results.filter((r) => !r.ambiguousOk).length,
+    actionFail: results.filter((r) => !r.actionOk).length,
+    clarifyFail: results.filter((r) => !r.clarifyOk).length,
+    sourceFail: results.filter((r) => !r.sourceOk).length,
+    defaultLabelFail: results.filter((r) => !r.defaultLabeled).length,
+    ambiguousUnhandled: results.filter((r) => !r.ambiguousHandled).length,
     schemaFail: results.filter((r) => !r.schemaOk).length,
     degraded: results.filter((r) => r.degraded).length,
     clarify: results.filter((r) => r.action === 'clarify').length,
@@ -189,50 +214,58 @@ function buildReport(rounds) {
   lines.push('- 提示词版本：`' + PROMPT_VERSION + '`');
   lines.push('- 数据集：`' + SET + '`');
   lines.push('- 用例数：32 条，' + ROUNDS + ' 轮；基准按每条 reference_now，时区 Asia/Shanghai');
-  lines.push('- 判定：resolved_date / resolved_period / ambiguous 与 gold 完全一致才算映射通过');
+  lines.push('- 判定：resolved_date / resolved_period / ambiguous 与 gold 完全一致；另按 v0.1.1 校验 overall_action / need_clarification / source / 默认当天标注 / 歧义澄清');
   lines.push('- 生成时间：' + new Date().toISOString());
   lines.push('');
   lines.push('## 轮次汇总');
   lines.push('');
-  lines.push('| 轮 | 映射通过 | 日期不符 | 时段不符 | 歧义不符 | schema 失败 | 降级 | 澄清 | 模型日期不符 | 错误 | p50 |');
-  lines.push('| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
+  lines.push('| 轮 | 映射通过 | 语义通过 | 日期不符 | 时段不符 | 歧义不符 | action | clarify | source | 默认未标 | 歧义未澄清 | schema失败 | 降级 | 错误 | p50 |');
+  lines.push('| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
   for (const r of rounds) {
     lines.push(
       '| ' + r.round + ' | ' + r.mappingPass + '/' + r.total + '（' + pct(r.mappingPass / r.total) + '） | ' +
-      r.dateFail + ' | ' + r.periodFail + ' | ' + r.ambiguousFail + ' | ' + r.schemaFail + ' | ' +
-      r.degraded + ' | ' + r.clarify + ' | ' + r.modelDateFail + ' | ' + r.errors + ' | ' + r.p50Ms + ' ms |'
+      r.semanticsPass + '/' + r.total + ' | ' +
+      r.dateFail + ' | ' + r.periodFail + ' | ' + r.ambiguousFail + ' | ' + r.actionFail + ' | ' +
+      r.clarifyFail + ' | ' + r.sourceFail + ' | ' + r.defaultLabelFail + ' | ' + r.ambiguousUnhandled + ' | ' +
+      r.schemaFail + ' | ' + r.degraded + ' | ' + r.errors + ' | ' + r.p50Ms + ' ms |'
     );
   }
   const worst = Math.min(...rounds.map((r) => r.mappingPass / r.total));
-  const allPass = rounds.every((r) => r.mappingPass === r.total);
+  const worstSem = Math.min(...rounds.map((r) => r.semanticsPass / r.total));
+  const allPass = rounds.every((r) => r.semanticsPass === r.total);
   lines.push('');
-  lines.push('**最差轮映射通过率：' + pct(worst) + '**');
+  lines.push('**最差轮映射通过率：' + pct(worst) + '；最差轮语义通过率：' + pct(worstSem) + '**');
   lines.push('');
   lines.push('**总判定：' + (allPass ? '通过' : '不通过') + '**');
   lines.push('');
   lines.push('## 映射规则说明');
   lines.push('');
   lines.push('- 待办日期（dueAt）优先；日期专项集不带 dueAt，全部走原文解析。');
-  lines.push('- 原文没有日期：默认今天，并标记 `dateSource=default`，渲染层写“按今天”。');
-  lines.push('- “周末/这周末/下周末/过两天”：`ambiguous=true`、`resolved_date=null`，客户端先查可查候选日天气再给澄清问句。');
-  lines.push('- gold 里的 `need_clarification` 含“时段粒度”含义（如明天早上），不属于日期歧义；本表只对日期三元组判定。');
+  lines.push('- 原文没有日期：默认今天，并标记 `dateSource=default`，渲染层必须写“按今天（日期）”。');
+  lines.push('- “周末/这周末/下周末/过两天”：`ambiguous=true`、`resolved_date=null`、`overall_action=clarify`，客户端先查可查候选日天气再给澄清问句。');
+  lines.push('- v0.1.1 已修正 v0.1 的 7 条自相矛盾：D06/D08/D10/D20/D22 为 create（时段模糊不阻断），D31/D32 为默认当天 create，`need_clarification=false`。');
+  lines.push('- 本表按 v0.1.1 同时校验日期三元组、overall_action、need_clarification、source、默认当天标注与歧义澄清。');
   lines.push('');
   lines.push('## 明细');
   lines.push('');
   for (const r of rounds) {
     lines.push('### 第 ' + r.round + ' 轮');
     lines.push('');
-    lines.push('| ID | 原文 | gold | 实际 | 映射 | schema/降级 | 模型日期 | 耗时 |');
-    lines.push('| --- | --- | --- | --- | --- | --- | --- | --- |');
+    lines.push('| ID | 原文 | gold | 实际 | 映射 | 语义 | schema/降级 | 模型日期 | 耗时 |');
+    lines.push('| --- | --- | --- | --- | --- | --- | --- | --- | --- |');
     for (const c of r.results) {
       const g = c.gold;
       const got = c.got;
       const goldText = (g.resolved_date || 'null') + ' / ' + g.resolved_period + (g.ambiguous ? ' / 歧义' : '');
       const gotText = (got.resolved_date || 'null') + ' / ' + (got.resolved_period || '?') + (got.ambiguous ? ' / 歧义' : '');
       const state = c.mappingPass ? 'pass' : 'FAIL' + (!c.dateOk ? ' 日期' : '') + (!c.periodOk ? ' 时段' : '') + (!c.ambiguousOk ? ' 歧义' : '');
+      const semantic = c.semanticsPass ? 'pass' : 'FAIL' +
+        (!c.actionOk ? ' action' : '') + (!c.clarifyOk ? ' clarify' : '') +
+        (!c.sourceOk ? ' source' : '') + (!c.defaultLabeled ? ' 默认未标' : '') +
+        (!c.ambiguousHandled ? ' 歧义未澄清' : '');
       const sd = (c.schemaOk ? 'ok' : 'schema失败') + (c.degraded ? ' / ' + c.degraded : '');
       lines.push('| ' + c.id + ' | ' + c.input + ' | ' + goldText + ' | ' + gotText + ' | ' + state +
-        ' | ' + sd + ' | ' +
+        ' | ' + semantic + ' | ' + sd + ' | ' +
         (c.modelDateOk ? (c.fieldOk ? '一致' : 'date字段 ' + c.modelDateField) : '不符') +
         ' | ' + c.latencyMs + ' ms |');
     }
@@ -268,6 +301,7 @@ async function main() {
     rounds.push(summary);
     console.log(
       '[date-gate] 第 ' + i + ' 轮：映射 ' + summary.mappingPass + '/' + summary.total +
+      '，语义 ' + summary.semanticsPass + '/' + summary.total +
       '，schema 失败 ' + summary.schemaFail + '，降级 ' + summary.degraded +
       '，错误 ' + summary.errors
     );
@@ -275,9 +309,10 @@ async function main() {
   const report = buildReport(rounds);
   fs.mkdirSync(path.dirname(OUT), { recursive: true });
   fs.writeFileSync(OUT, report, 'utf-8');
-  const pass = rounds.every((r) => r.mappingPass === r.total);
+  const pass = rounds.every((r) => r.semanticsPass === r.total);
   console.log('');
   console.log('最差映射通过率：' + pct(Math.min(...rounds.map((r) => r.mappingPass / r.total))));
+  console.log('最差语义通过率：' + pct(Math.min(...rounds.map((r) => r.semanticsPass / r.total))));
   console.log('报告已写入 ' + OUT);
   process.exit(pass ? 0 : 1);
 }

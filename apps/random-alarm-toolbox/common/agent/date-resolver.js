@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 日期归一（#10 P1）
  * ------------------------------------------------------------------
  * 日期由代码算，模型只填 schema：
@@ -256,6 +256,7 @@ export function resolveTodoDate({ title, note, today, dueAt } = {}) {
       resolved_period: expr && expr.period ? expr.period : 'unspecified',
       ambiguous: false,
       need_clarification: false,
+      overall_action: 'create',
       candidates: [],
       is_relative: !!(expr && expr.isRelative),
       dateSource: 'todo',
@@ -271,6 +272,7 @@ export function resolveTodoDate({ title, note, today, dueAt } = {}) {
       resolved_period: expr.period || 'unspecified',
       ambiguous: true,
       need_clarification: true,
+      overall_action: 'clarify',
       candidates: expr.candidates,
       is_relative: true,
       dateSource: 'text',
@@ -286,6 +288,7 @@ export function resolveTodoDate({ title, note, today, dueAt } = {}) {
       resolved_period: expr.period || 'unspecified',
       ambiguous: false,
       need_clarification: false,
+      overall_action: 'create',
       candidates: [],
       is_relative: expr.isRelative,
       dateSource: expr.kind === 'period_only' ? 'default' : 'text',
@@ -300,6 +303,7 @@ export function resolveTodoDate({ title, note, today, dueAt } = {}) {
     resolved_period: 'unspecified',
     ambiguous: false,
     need_clarification: false,
+    overall_action: 'create',
     candidates: [],
     is_relative: true,
     dateSource: 'default',

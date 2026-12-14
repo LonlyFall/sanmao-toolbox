@@ -96,6 +96,12 @@ check('候选日是周六周日', weekdayCn(weekend.candidates[0]) === '周六' 
 const table = dateTable(TODAY);
 check('日期表含三天', table.indexOf('2026-12-14 周一') >= 0 && table.indexOf('2026-12-16 周三') >= 0, table);
 
+// v0.1.1 语义：明确日期 create，歧义 clarify，缺日期默认今天且 create
+const tonight = resolveTodoDate({ title: '今晚背单词', today: TODAY });
+check('明确日期 action=create 且不澄清', tonight.overall_action === 'create' && tonight.need_clarification === false, tonight);
+check('歧义 action=clarify', weekend.overall_action === 'clarify' && weekend.need_clarification === true, weekend);
+check('缺日期 action=create 且不澄清', noDate.overall_action === 'create' && noDate.need_clarification === false, noDate);
+
 // 跨年/月末边界
 check('跨年 1 月 2 日推下一年', extractExpression('1月2号去银行', '2026-12-14').date === '2027-01-02');
 check('12 月 31 日仍为今年', extractExpression('12月31号跨年', '2026-12-14').date === '2026-12-31');
