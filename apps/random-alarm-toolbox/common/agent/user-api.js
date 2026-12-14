@@ -9,7 +9,7 @@
  * 不在这里做状态保存；会话拼装见 common/agent/auth.js。
  */
 
-import { getJSON, postJSON } from './http.js';
+import { getJSON, postJSON, deleteJSON } from './http.js';
 import { normalizeBase } from './connectivity.js';
 
 const DEFAULT_TIMEOUT = 10000;
@@ -64,7 +64,11 @@ function mapError(e) {
   return 'NETWORK';
 }
 
-async function call(method, gatewayBase, path, payload, token, timeoutMs) {
+/**
+ * 通用网关调用（GET / POST / DELETE）。错误结果保留 errorCode、serverMessage，
+ * 以及网关可选回的 retryable / details（词典冲突时 details.current 是最新快照）。
+ */
+export async function requestApi(method, gatewayBase, path, payload, token, timeoutMs) {
   const base = normalizeBase(gatewayBase);
   if (!base) {
     return { ok: false, errorCode: 'NO_GATEWAY', error: errorText('NO_GATEWAY') };
@@ -72,21 +76,29 @@ async function call(method, gatewayBase, path, payload, token, timeoutMs) {
   const url = base + '/api' + path;
   const headers = token ? { Authorization: 'Bearer ' + token } : null;
   try {
-    const data = method === 'GET'
-      ? await getJSON(url, timeoutMs || DEFAULT_TIMEOUT, headers)
-      : await postJSON(url, payload || {}, timeoutMs || DEFAULT_TIMEOUT, headers);
+    let data;
+    if (method === 'GET') data = await getJSON(url, timeoutMs || DEFAULT_TIMEOUT, headers);
+    else if (method === 'DELETE') data = await deleteJSON(url, timeoutMs || DEFAULT_TIMEOUT, headers);
+    else data = await postJSON(url, payload || {}, timeoutMs || DEFAULT_TIMEOUT, headers);
     if (data && data.ok) return Object.assign({ ok: true }, data);
-    const code = (data && data.error && data.error.code) || 'SERVER';
+    const err = (data && data.error) || {};
+    const code = err.code || 'SERVER';
     return {
       ok: false,
       errorCode: code,
       error: errorText(code),
-      serverMessage: (data && data.error && data.error.message) || ''
+      serverMessage: err.message || '',
+      retryable: !!err.retryable,
+      details: err.details || null
     };
   } catch (e) {
     const code = mapError(e);
     return { ok: false, errorCode: code, error: errorText(code) };
   }
+}
+
+function call(method, gatewayBase, path, payload, token, timeoutMs) {
+  return requestApi(method, gatewayBase, path, payload, token, timeoutMs);
 }
 
 /* ---------- 四个接口 ---------- */

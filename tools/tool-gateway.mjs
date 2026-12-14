@@ -107,8 +107,8 @@ function withTimeSlots(payload) {
   return payload;
 }
 
-function fail(code, message) {
-  return { ok: false, error: { code, message } };
+function fail(code, message, extra) {
+  return { ok: false, error: Object.assign({ code, message }, extra || {}) };
 }
 
 // ---------- 校验 ----------
@@ -610,6 +610,31 @@ async function handleApi(req, res, url) {
       return send(res, 200, { ok: true, user, aliases: users.listAliases(user.id) });
     }
 
+    // ---------- 地点词典（#2 第二批，对齐 #14 契约 v0.1 §6） ----------
+    // GET /api/lexicon 取整包快照；增改 POST，删除 DELETE，均带 base_version 做乐观并发控制。
+    if (method === 'GET' && p === '/api/lexicon') {
+      return send(res, 200, { ok: true, lexicon: users.getLexicon(user.id) });
+    }
+
+    if (method === 'POST' && p === '/api/lexicon/entries') {
+      const r = users.createLexiconEntry(user.id, body);
+      return send(res, 200, { ok: true, entry: r.entry, lexicon: r.lexicon });
+    }
+
+    const lexEntry = /^\/api\/lexicon\/entries\/([^/]+)$/.exec(p);
+    if (lexEntry) {
+      const entryId = decodeURIComponent(lexEntry[1]);
+      if (method === 'POST' || method === 'PUT') {
+        const r = users.updateLexiconEntry(user.id, entryId, body);
+        return send(res, 200, { ok: true, entry: r.entry, lexicon: r.lexicon, changed: r.changed });
+      }
+      if (method === 'DELETE') {
+        const baseVersion = url.searchParams.get('base_version') || undefined;
+        const r = users.deleteLexiconEntry(user.id, entryId, baseVersion);
+        return send(res, 200, { ok: true, removed: r.removed, lexicon: r.lexicon });
+      }
+    }
+
     if (method === 'GET' && p === '/api/aliases') {
       return send(res, 200, { ok: true, aliases: users.listAliases(user.id) });
     }
@@ -690,7 +715,10 @@ async function handleApi(req, res, url) {
 
     return send(res, 404, fail('NOT_FOUND', '未知接口'));
   } catch (e) {
-    return send(res, 200, fail(e.code || 'ERROR', e.message || '操作失败'));
+    const extra = {};
+    if (typeof e.retryable === 'boolean') extra.retryable = e.retryable;
+    if (e.details !== undefined) extra.details = e.details;
+    return send(res, 200, fail(e.code || 'ERROR', e.message || '操作失败', extra));
   }
 }
 

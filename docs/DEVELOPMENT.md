@@ -1,7 +1,7 @@
 # 开发手册
 
 > 写给**接手的人或自动化代理**：照这一页就能构建、验证、发版，不依赖聊天记录。
-> 最后更新：2026-12-14，对应 App 1.2.0 / 契约 v1.8.0（#10 P1 结构化输出）。
+> 最后更新：2026-12-14，对应 App 1.2.0 / 契约 v1.8.0（#10 P1 结构化输出；#2 第二批地点词典）。
 
 ---
 
@@ -82,11 +82,13 @@ node test\syntax-check.mjs        # 全部 .js/.vue 语法，期望 "0 syntax er
 node test\algorithm.test.mjs      # 随机抽样算法
 node test\auth-store.test.mjs     # 登录态存储与表单校验
 node test\user-api.test.mjs       # 登录全流程（临时网关，端口 7803）
+node test\lexicon.test.mjs        # 地点词典客户端联调 56 项（临时网关，端口 7805）
 node test\date-resolver.test.mjs  # 日期归一 32 条 + 边界，期望 PASS 44
 node test\advice.test.mjs         # 结构化校验/降级/渲染，期望 PASS 29
 
 cd %MMBOX_HOME%
 node tools\times.test.mjs         # 时刻兜底 12 项，期望 "PASS 12  FAIL 0"
+node tools\lexicon-api.test.mjs   # 地点词典服务端 60 项（临时网关，端口 7804）
 ```
 
 ### 3.4 工具网关
@@ -101,6 +103,17 @@ node tools\tool-gateway.mjs --port 7801 --fixture    # 固定 fixture，调试�
 手机端在「智能待办 → 设置（连接设置）」里可以看到手机当前局域网地址、模型与网关的主机端口，并点「连通性自检」。三类结果分别对应：连不上（地址旧了、端口没开、防火墙）、连上了但没模型（LM Studio 没加载模型或模型名不一致）、超时（不在同一网络、ACL 或地址失效）。换 IP 后按提示改地址，或改用 Tailscale 100.x 固定地址。
 
 同一页的「账号」卡负责登录/注册/退出：登录走工具网关的 `/api/register`、`/api/login`、`/api/me`、`/api/logout`，token 只存在手机本地，密码不落盘。启动时自动用 `/api/me` 校验，服务端明确返回 `UNAUTHORIZED` 才清 token 并引导重新登录；网络不通只标记离线，保留登录态。登录页与注册页在 `pages/auth/`。
+
+「账号」卡下方的「地点词典」进入 `pages/lexicon/index`：登录后可按账号增删改查词条（词、含义、类型、标签），词库保存在电脑上的 `data/users.db`，多台设备以服务端快照版本为准。字段与快照对齐 #14 契约 v0.1 §6：
+
+| 操作 | 请求 | 说明 |
+| --- | --- | --- |
+| 读整包快照 | `GET /api/lexicon` | 返回 `{version, source:"user", updated_at, entries}` |
+| 新增词条 | `POST /api/lexicon/entries` | 带 `base_version`；`term` 唯一（去空格后 1–20 字），`meaning` 1–80 字，`type` 六选一，`tags` 0–5 个 |
+| 修改词条 | `POST /api/lexicon/entries/lx_<id>` | 带 `base_version`；实际有改动才把词条 `version` +1 |
+| 删除词条 | `DELETE /api/lexicon/entries/lx_<id>?base_version=...` | 删除后其他设备同步时消失 |
+
+每次增删改把词库版本 `lex-YYYY-MM-DD-NN` 递增；写入都带 `base_version` 做乐观锁，版本过期返回 `LEXICON_CONFLICT` 并附最新快照。词典上限 500 条或 64KB，超了返回 `LEXICON_TOO_LARGE`。旧 `/api/aliases` 保留为兼容层，读写同一份词典表。手机端封装在 `common/agent/lexicon-api.js` 与 `common/store/lexicon-store.js`。
 
 ### 3.5 契约验收（打真模型）
 
@@ -175,6 +188,9 @@ node tools\contract-test.mjs --base http://127.0.0.1:1234 --model qwen3.5-9b `
 | 设置页显示“连上了，但没模型” | LM Studio 没加载模型或模型名不一致 | 在 LM Studio 加载 `qwen3.5-9b`，确认 `/v1/models` 的 id 与设置页一致 |
 | 设置页显示“超时” | 手机和电脑不在同一网络、防火墙或 ACL 拦截 | 先连同一 Wi-Fi；电脑换 IP 后用 Tailscale `100.x` 固定地址；放行 1234 和 7801 |
 | 设置页账号显示“登录已过期” | token 失效（30 天到期或服务端已登出） | 点「登录」重新登录，token 会自动保存 |
+| 词典页保存提示“其他设备刚更新了词典” | 多台设备同时改同一账号的词库，旧版本提交被乐观锁拦下 | 列表已刷新为最新，确认内容后再点一次保存；删除同理 |
+| 词典页提示“已经有这个词了” | 同一词库内词条 `term` 唯一（去首尾空格后比较） | 直接编辑已有那一条，不要重复新增 |
+| 词典页离线 / 超时 | 局域网网关不可达，显示的是上次同步缓存 | 写入不会被假装成功；按提示检查网关地址或重试，恢复后「刷新」即可 |
 | 登录提示“连不上工具网关” | 网关地址为空、服务没启动或不在同一网络 | 点提示旁的「去连接设置」，先做连通性自检 |
 | 手机连不上模型 | 电脑 IP 变了（校园网 DHCP）或防火墙拦截 | 设置页先做「连通性自检」；长期方案用 Tailscale `100.x` 地址，别用 `10.x` 直连 |
 | `EADDRINUSE` | 端口被占 | 换端口：mock 用 `--port 18081`，网关用 `--port 7802` |

@@ -104,3 +104,7 @@ export function postJSON(url, payload, timeoutMs = 60000, headers = null) {
 export function getJSON(url, timeoutMs = 8000, headers = null) {
   return requestJSON('GET', url, null, timeoutMs, headers);
 }
+
+export function deleteJSON(url, timeoutMs = 8000, headers = null) {
+  return requestJSON('DELETE', url, null, timeoutMs, headers);
+}

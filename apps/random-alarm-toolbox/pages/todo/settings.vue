@@ -51,6 +51,13 @@
           <view class="save-btn danger" @click="doLogout"><text>退出登录</text></view>
         </template>
       </view>
+      <view class="lex-row" @click="goLexicon">
+        <view class="lex-main">
+          <text class="lex-title">地点词典</text>
+          <text class="lex-sub">管理「42栋」这类叫法；登录后多台设备同步</text>
+        </view>
+        <text class="lex-arrow">›</text>
+      </view>
     </view>
 
     <view class="card">
@@ -243,6 +250,9 @@ export default {
     },
     goRegister() {
       uni.navigateTo({ url: '/pages/auth/register' });
+    },
+    goLexicon() {
+      uni.navigateTo({ url: '/pages/lexicon/index' });
     },
     async recheck() {
       if (this.checking) return;
@@ -442,6 +452,40 @@ export default {
   display: flex;
   margin-top: 18rpx;
   padding-bottom: 22rpx;
+}
+
+.lex-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 22rpx 0 24rpx;
+  border-top: 1rpx solid #f2efe9;
+}
+
+.lex-main {
+  flex: 1;
+}
+
+.lex-title {
+  display: block;
+  font-size: 24rpx;
+  font-weight: 500;
+  color: #16181a;
+}
+
+.lex-sub {
+  display: block;
+  margin-top: 6rpx;
+  font-size: 19rpx;
+  color: #a8abae;
+  line-height: 1.5;
+}
+
+.lex-arrow {
+  margin-left: 16rpx;
+  font-size: 34rpx;
+  color: #b6b4af;
+  line-height: 1;
 }
 
 .actions {

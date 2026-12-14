@@ -68,28 +68,126 @@ window.MMBoxNative = {
   const port = server.address().port;
   const base = 'http://127.0.0.1:' + port + '/index.html';
 
-  // 本地 mock 网关：只实现 /api/me，用来验证启动校验与失效跳转
+  // 本地 mock 网关：/api/me 验证启动校验与失效跳转；/api/lexicon 验证词典页 CRUD 与冲突
   let meMode = 'ok';
+  let lexRev = 0;
+  let lexSeq = 0;
+  let lexEntries = [];
+  let injectConflict = false;
+  const lexVersion = () => 'lex-2026-12-14-' + String(lexRev).padStart(2, '0');
+  const lexSnap = () => ({
+    version: lexVersion(),
+    source: 'user',
+    updated_at: '2026-12-14T10:00:00+08:00',
+    entries: lexEntries.map((e) => Object.assign({}, e, { tags: e.tags.slice() }))
+  });
+  const jsonOut = (res, obj) => {
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify(obj));
+  };
   const authServer = http.createServer((req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
     if (req.method === 'OPTIONS') {
       res.writeHead(204);
       res.end();
       return;
     }
     if (req.url.indexOf('/api/me') === 0) {
-      res.setHeader('Content-Type', 'application/json');
       if (meMode === 'ok') {
-        res.end(JSON.stringify({
+        jsonOut(res, {
           ok: true,
           user: { id: 7, phone: '13800001234', username: '回归猫' },
           aliases: []
-        }));
+        });
       } else {
-        res.end(JSON.stringify({ ok: false, error: { code: 'UNAUTHORIZED', message: '请先登录' } }));
+        jsonOut(res, { ok: false, error: { code: 'UNAUTHORIZED', message: '请先登录' } });
       }
+      return;
+    }
+    if (req.url.indexOf('/api/lexicon') === 0) {
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        let body = {};
+        try {
+          body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+        } catch (e) {
+          body = {};
+        }
+        const urlPath = req.url.split('?')[0];
+        if (req.method === 'GET' && urlPath === '/api/lexicon') {
+          jsonOut(res, { ok: true, lexicon: lexSnap() });
+          return;
+        }
+        if (req.method === 'POST' && urlPath === '/api/lexicon/entries') {
+          const term = String(body.term || '').trim();
+          if (lexEntries.some((e) => e.term === term)) {
+            jsonOut(res, { ok: false, error: { code: 'LEXICON_DUPLICATE_TERM', message: '词典里已经有「' + term + '」了' } });
+            return;
+          }
+          lexRev += 1;
+          const entry = {
+            id: 'lx_' + (++lexSeq),
+            term,
+            meaning: String(body.meaning || '').trim(),
+            type: body.type || 'place',
+            tags: Array.isArray(body.tags) ? body.tags.slice() : [],
+            version: 1
+          };
+          lexEntries.push(entry);
+          jsonOut(res, { ok: true, entry, lexicon: lexSnap() });
+          return;
+        }
+        const m = /^\/api\/lexicon\/entries\/(lx_\d+)$/.exec(urlPath);
+        if (m && req.method === 'POST') {
+          const idx = lexEntries.findIndex((e) => e.id === m[1]);
+          if (idx < 0) {
+            jsonOut(res, { ok: false, error: { code: 'NOT_FOUND', message: '没有这个词条' } });
+            return;
+          }
+          if (injectConflict) {
+            injectConflict = false;
+            lexRev += 1;
+            lexEntries.push({ id: 'lx_' + (++lexSeq), term: '图书馆', meaning: '番禺校区图书馆', type: 'place', tags: ['campus'], version: 1 });
+            jsonOut(res, {
+              ok: false,
+              error: {
+                code: 'LEXICON_CONFLICT',
+                message: '其他设备刚更新了词典，请按最新内容再改一次',
+                retryable: false,
+                details: { current_version: lexVersion(), current: lexSnap() }
+              }
+            });
+            return;
+          }
+          const cur = lexEntries[idx];
+          const next = Object.assign({}, cur, {
+            term: String(body.term || cur.term).trim(),
+            meaning: String(body.meaning || cur.meaning).trim(),
+            type: body.type || cur.type,
+            tags: Array.isArray(body.tags) ? body.tags.slice() : cur.tags,
+            version: cur.version + 1
+          });
+          lexEntries[idx] = next;
+          lexRev += 1;
+          jsonOut(res, { ok: true, entry: next, lexicon: lexSnap(), changed: true });
+          return;
+        }
+        if (m && req.method === 'DELETE') {
+          const before = lexEntries.length;
+          lexEntries = lexEntries.filter((e) => e.id !== m[1]);
+          if (lexEntries.length === before) {
+            jsonOut(res, { ok: false, error: { code: 'NOT_FOUND', message: '没有这个词条' } });
+            return;
+          }
+          lexRev += 1;
+          jsonOut(res, { ok: true, removed: m[1], lexicon: lexSnap() });
+          return;
+        }
+        jsonOut(res, { ok: false, error: { code: 'BAD_REQUEST', message: 'mock 未实现' } });
+      });
       return;
     }
     res.writeHead(404, { 'Content-Type': 'application/json' });
@@ -226,6 +324,130 @@ window.MMBoxNative = {
   await page.screenshot({ path: path.join(__dirname, 'auth-settings.png') });
   const authSettingsText = await page.evaluate(() => document.body.innerText.replace(/\s+/g, ' '));
 
+  // ---------- 地点词典页（#2 第二批）：空态、新增、编辑、冲突刷新重试、删除、重复词 ----------
+  const nap = (ms) => new Promise((r) => setTimeout(r, ms));
+  const bodyText = () => page.evaluate(() => document.body.innerText.replace(/\s+/g, ' '));
+  const setEditorInput = async (idx, value) => {
+    await page.evaluate((i, val) => {
+      const host = document.querySelectorAll('.editor input')[i];
+      if (!host) return;
+      const input = host.tagName === 'INPUT' ? host : host.querySelector('input');
+      if (!input) return;
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+      setter.call(input, val);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }, idx, value);
+  };
+  const clickContaining = (selector, text) => page.evaluate((sel, txt) => {
+    const hits = Array.from(document.querySelectorAll(sel));
+    const hit = hits.find((el) => (el.innerText || '').replace(/\s+/g, ' ').trim().indexOf(txt) >= 0);
+    if (!hit) return false;
+    hit.click();
+    return true;
+  }, selector, text);
+  const entryAction = (term, action) => page.evaluate((t, a) => {
+    const rows = Array.from(document.querySelectorAll('.entry'));
+    const row = rows.find((el) => (el.innerText || '').indexOf(t) >= 0);
+    if (!row) return false;
+    const acts = Array.from(row.querySelectorAll('.act'));
+    const hit = acts.find((el) => (el.innerText || '').trim().indexOf(a) >= 0);
+    if (!hit) return false;
+    hit.click();
+    return true;
+  }, term, action);
+
+  await page.evaluate(() => { location.hash = '#/pages/lexicon/index'; });
+  await nap(1300);
+  const lexEmptyText = await bodyText();
+  await page.screenshot({ path: path.join(__dirname, 'lexicon-empty.png') });
+
+  await page.click('.add-btn');
+  await nap(450);
+  await setEditorInput(0, '42栋');
+  await setEditorInput(1, '计算机学院楼');
+  await setEditorInput(2, 'campus, building');
+  await nap(150);
+  await page.click('.editor .primary');
+  await nap(900);
+  const lexOneText = await bodyText();
+
+  await page.click('.add-btn');
+  await nap(450);
+  await setEditorInput(0, '早八');
+  await setEditorInput(1, '08:00');
+  await clickContaining('.editor .chip', '时间别名');
+  await setEditorInput(2, 'time, morning');
+  await nap(150);
+  await page.click('.editor .primary');
+  await nap(900);
+  const lexTwoText = await bodyText();
+  await page.screenshot({ path: path.join(__dirname, 'lexicon-list.png') });
+
+  await entryAction('42栋', '编辑');
+  await nap(600);
+  const editPrefilled = await page.evaluate(() => Array.from(document.querySelectorAll('.editor input')).map((host) => {
+    const input = host.tagName === 'INPUT' ? host : host.querySelector('input');
+    return input ? input.value : '';
+  }));
+  await page.screenshot({ path: path.join(__dirname, 'lexicon-edit.png') });
+  await setEditorInput(1, '计算机学院楼 A 座');
+  await nap(150);
+  await page.click('.editor .primary');
+  await nap(900);
+  const lexEditedText = await bodyText();
+
+  await entryAction('早八', '编辑');
+  await nap(600);
+  await setEditorInput(1, '08:00-09:30');
+  await nap(150);
+  injectConflict = true;
+  await page.click('.editor .primary');
+  await nap(1000);
+  const lexConflictText = await bodyText();
+  const conflictFormOpen = await page.evaluate(() => !!document.querySelector('.editor'));
+  await page.screenshot({ path: path.join(__dirname, 'lexicon-conflict.png') });
+
+  await page.click('.editor .primary');
+  await nap(1000);
+  const lexRetryText = await bodyText();
+
+  await entryAction('图书馆', '删除');
+  await nap(350);
+  const lexConfirmText = await bodyText();
+  await entryAction('图书馆', '确认删除');
+  await nap(900);
+  const lexDeletedText = await bodyText();
+
+  await page.click('.add-btn');
+  await nap(450);
+  await setEditorInput(0, '42栋');
+  await setEditorInput(1, '重复测试');
+  await nap(150);
+  await page.click('.editor .primary');
+  await nap(900);
+  const lexDupError = await page.evaluate(() => {
+    const el = document.querySelector('.form-error');
+    return el ? el.innerText.replace(/\s+/g, ' ').trim() : '';
+  });
+  await page.screenshot({ path: path.join(__dirname, 'lexicon-duplicate.png') });
+  await page.click('.editor .ghost');
+  await nap(400);
+  const lexFinalText = await bodyText();
+
+  const lexPages = {
+    emptyRendered: lexEmptyText.indexOf('还没有词条') >= 0 && lexEmptyText.indexOf('lex-2026-12-14-00') >= 0,
+    created: lexOneText.indexOf('42栋') >= 0 && lexOneText.indexOf('计算机学院楼') >= 0 && lexOneText.indexOf('lex-2026-12-14-01') >= 0,
+    secondCreated: lexTwoText.indexOf('早八') >= 0 && lexTwoText.indexOf('时间别名') >= 0 && lexTwoText.indexOf('lex-2026-12-14-02') >= 0,
+    editPrefilled: editPrefilled[0] === '42栋' && editPrefilled[1] === '计算机学院楼' && editPrefilled[2] === 'campus, building',
+    edited: lexEditedText.indexOf('计算机学院楼 A 座') >= 0 && lexEditedText.indexOf('v2') >= 0 && lexEditedText.indexOf('lex-2026-12-14-03') >= 0,
+    conflictNotice: lexConflictText.indexOf('其他设备刚更新了词典') >= 0 && lexConflictText.indexOf('番禺校区图书馆') >= 0 && lexConflictText.indexOf('lex-2026-12-14-04') >= 0 && conflictFormOpen,
+    conflictRetried: lexRetryText.indexOf('08:00-09:30') >= 0 && lexRetryText.indexOf('番禺校区图书馆') >= 0 && lexRetryText.indexOf('lex-2026-12-14-05') >= 0,
+    deleteConfirm: lexConfirmText.indexOf('删除后其他设备同步时也会消失') >= 0,
+    deleted: lexDeletedText.indexOf('番禺校区图书馆') < 0 && lexDeletedText.indexOf('共 2 条') >= 0 && lexDeletedText.indexOf('lex-2026-12-14-06') >= 0,
+    duplicateHint: lexDupError.indexOf('已经有「42栋」') >= 0,
+    afterDuplicateCancel: lexFinalText.indexOf('共 2 条') >= 0 && lexFinalText.indexOf('lex-2026-12-14-06') >= 0
+  };
+
   // token 失效：mock 返回 UNAUTHORIZED，App 应清 token 并跳登录页
   meMode = 'unauthorized';
   await page.reload({ waitUntil: 'networkidle0' });
@@ -251,5 +473,5 @@ window.MMBoxNative = {
   await browser.close();
   server.close();
   authServer.close();
-  console.log(JSON.stringify({ homeCard, leaks, authPages, errors }, null, 2));
+  console.log(JSON.stringify({ homeCard, leaks, authPages, lexPages, errors }, null, 2));
 })();
