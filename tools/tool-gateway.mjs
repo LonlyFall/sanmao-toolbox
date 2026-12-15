@@ -35,6 +35,8 @@ const PORT = Number(argOf('--port', process.env.PORT || 7801));
 // 默认监听所有网卡，手机才连得上；只想本机调试时 --host 127.0.0.1
 const HOST = argOf('--host', process.env.HOST_BIND || '0.0.0.0');
 const AMAP_KEY = process.env.AMAP_KEY || '';
+const AMAP_WEB_SERVICE_KEY = process.env.AMAP_WEB_SERVICE_KEY || AMAP_KEY;
+const NEARBY_POI_TYPES = '050000|060000|070000|080000|090000|100000|110000|120000|130000|140000|150000|160000|170000|190000|200000';
 const QWEATHER_KEY = process.env.QWEATHER_KEY || '';
 // 新账号的 Key 绑定了专属 API Host（形如 xxxx.re.qweatherapi.com），
 // 用 devapi.qweather.com 会返回 403 Invalid Host
@@ -577,6 +579,68 @@ function clientIp(req) {
   return fwd || String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
 }
 
+async function fetchAmap(endpoint, params) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3500);
+  try {
+    const query = new URLSearchParams({ ...params, key: AMAP_WEB_SERVICE_KEY });
+    const resp = await fetch('https://restapi.amap.com' + endpoint + '?' + query, { signal: controller.signal });
+    if (!resp.ok) return null;
+    const data = await resp.json();
+    return data && data.status === '1' ? data : null;
+  } catch (e) {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// 客户端只传前台 GPS 坐标；转换与密钥只留在服务端，返回同坐标系的候选供客户端排序。
+async function handleNearbyPlaces(res, url) {
+  if (!AMAP_WEB_SERVICE_KEY) return send(res, 503, fail('POI_UNAVAILABLE', '附近场所服务未配置，可手填或选择常用地点'));
+  const rawLat = String(url.searchParams.get('lat') || '').trim();
+  const rawLng = String(url.searchParams.get('lng') || '').trim();
+  const rawRadius = String(url.searchParams.get('radius') || '').trim();
+  const num = /^-?\d+(?:\.\d+)?$/;
+  const lat = Number(rawLat);
+  const lng = Number(rawLng);
+  if (!num.test(rawLat) || !num.test(rawLng) || !Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+    return send(res, 400, fail('BAD_REQUEST', '定位坐标无效'));
+  }
+  if (rawRadius && (!num.test(rawRadius) || !(Number(rawRadius) > 0))) return send(res, 400, fail('BAD_REQUEST', '附近范围无效'));
+  const radius = Math.min(3000, Math.max(100, Number(rawRadius) || 1000));
+  const converted = await fetchAmap('/v3/assistant/coordinate/convert', {
+    locations: lng.toFixed(6) + ',' + lat.toFixed(6),
+    coordsys: 'gps'
+  });
+  const originPair = String(converted && converted.locations || '').split(',');
+  if (originPair.length !== 2) return send(res, 502, fail('POI_UNAVAILABLE', '暂时无法获取附近场所，可手填或选择常用地点'));
+  const originLng = Number(originPair[0]);
+  const originLat = Number(originPair[1]);
+  if (!Number.isFinite(originLat) || !Number.isFinite(originLng) || Math.abs(originLat) > 90 || Math.abs(originLng) > 180) {
+    return send(res, 502, fail('POI_UNAVAILABLE', '暂时无法获取附近场所，可手填或选择常用地点'));
+  }
+  const around = await fetchAmap('/v5/place/around', {
+    location: originLng.toFixed(6) + ',' + originLat.toFixed(6),
+    radius: String(radius),
+    types: NEARBY_POI_TYPES,
+    sortrule: 'distance',
+    page_size: '25'
+  });
+  if (!around) return send(res, 502, fail('POI_UNAVAILABLE', '暂时无法获取附近场所，可手填或选择常用地点'));
+  const pois = [];
+  for (const p of Array.isArray(around.pois) ? around.pois : []) {
+    if (!p || typeof p.name !== 'string' || !p.name.trim()) continue;
+    const pair = String(p.location || '').split(',');
+    if (pair.length !== 2) continue;
+    const plng = Number(pair[0]);
+    const plat = Number(pair[1]);
+    if (!Number.isFinite(plat) || !Number.isFinite(plng) || Math.abs(plat) > 90 || Math.abs(plng) > 180) continue;
+    pois.push({ name: p.name.trim(), lat: plat, lng: plng });
+  }
+  return send(res, 200, { ok: true, origin: { lat: originLat, lng: originLng }, pois });
+}
+
 /**
  * 用户接口。业务错误一律 200 + ok:false，和工具网关保持一致，
  * 客户端只需要看 error.code。
@@ -624,6 +688,10 @@ async function handleApi(req, res, url) {
 
     if (method === 'GET' && p === '/api/me') {
       return send(res, 200, { ok: true, user, aliases: users.listAliases(user.id) });
+    }
+
+    if (method === 'GET' && p === '/api/location/nearby') {
+      return await handleNearbyPlaces(res, url);
     }
 
     // ---------- 地点词典（#2 第二批，对齐 #14 契约 v0.1 §6） ----------

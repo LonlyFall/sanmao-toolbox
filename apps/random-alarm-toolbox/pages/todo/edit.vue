@@ -201,6 +201,7 @@
 <script>
 import * as store from '../../common/store/todo-store.js';
 import * as lexiconStore from '../../common/store/lexicon-store.js';
+import * as auth from '../../common/store/auth-store.js';
 import * as parseApi from '../../common/agent/parse/todo-parse-api.js';
 import * as geo from '../../common/location/current.js';
 import { statusBarHeight, toast } from '../../common/ui.js';
@@ -335,6 +336,8 @@ export default {
       this.locNoticeBad = false;
     },
     clearGpsCandidate() {
+      this._locReqId = (this._locReqId || 0) + 1;
+      this.locating = false;
       if (this.placeSource === 'gps') {
         this.place = '';
         this.placeSource = '';
@@ -354,16 +357,18 @@ export default {
       } catch (e) {
         res = geo.normalizeResult({ ok: false, error: 'LOCATION_UNAVAILABLE', message: String((e && e.message) || e) });
       }
-      this.locating = false;
       if (!res || !res.ok) {
+        this.locating = false;
         this.locNotice = (res && res.errorText) || geo.errorText('LOCATION_UNAVAILABLE');
         this.locNoticeBad = true;
         return;
       }
+      const reqId = (this._locReqId || 0) + 1;
+      this._locReqId = reqId;
       this.gpsCandidate = {
         label: res.label,
-        candidates: res.candidates || [],
-        poiNotice: res.poiNotice,
+        candidates: [],
+        poiNotice: '正在查找附近场所…',
         lat: res.lat,
         lng: res.lng,
         accuracy: res.accuracy,
@@ -384,6 +389,23 @@ export default {
         this.locNotice = '已把当前位置作为地点候选填入，可继续修改或改选常用地点。';
       }
       this.locNoticeBad = false;
+      let nearby = { pois: [], origin: null, available: false };
+      try {
+        nearby = await geo.fetchNearbyPlaces(store.config().gatewayBase, res, { token: auth.state.token });
+      } catch (e) {
+        nearby = { pois: [], origin: null, available: false };
+      }
+      if (reqId !== this._locReqId) return;
+      if (this.gpsCandidate) {
+        const candidates = geo.rankNearbyPlaces(nearby.origin, nearby.pois);
+        this.gpsCandidate.candidates = candidates;
+        this.gpsCandidate.poiNotice = !nearby.available
+          ? '附近场所暂时不可用，可手填地点或选择常用地点。'
+          : (candidates.length
+            ? '附近场所按距离排列，仅供参考；可点选或手填地点，不保存轨迹。'
+            : '附近未找到具体场所，可手填或选常用地点；地址不代表具体楼栋。');
+      }
+      this.locating = false;
     },
     onParseFailure(res) {
       const reason = res && res.error ? String(res.error) : parseApi.fallbackText();

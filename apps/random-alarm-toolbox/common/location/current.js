@@ -8,6 +8,7 @@
  */
 
 import * as native from '../native/android.js';
+import { getJSON } from '../agent/http.js';
 
 export const PRIVACY_TEXT = '定位仅在你主动使用“使用当前位置”时于前台单次获取，用于补全待办地点并交给智能体生成建议；不会在后台定位，也不会保存行动轨迹。拒绝授权仍可手填地点或选择常用地点。';
 
@@ -124,6 +125,23 @@ export function requestCurrentLocation(options = {}) {
       finish({ ok: false, error: 'LOCATION_UNAVAILABLE', message: String((e && e.message) || e) });
     }
   });
+}
+
+export async function fetchNearbyPlaces(gatewayBase, location, options = {}) {
+  const fallback = { pois: [], origin: null, available: false };
+  const base = String(gatewayBase || '').trim().replace(/\/+$/, '');
+  const token = String(options.token || '').trim();
+  if (!base || !token || !location || !Number.isFinite(Number(location.lat)) || !Number.isFinite(Number(location.lng))) return fallback;
+  try {
+    const radius = Math.min(3000, Math.max(100, Number(options.radius) || 1000));
+    const query = '?lat=' + encodeURIComponent(location.lat) + '&lng=' + encodeURIComponent(location.lng) + '&radius=' + radius;
+    const response = await getJSON(base + '/api/location/nearby' + query, 8000, { Authorization: 'Bearer ' + token });
+    const origin = response && response.origin;
+    if (!response || response.ok !== true || !Array.isArray(response.pois) || !origin || !Number.isFinite(Number(origin.lat)) || !Number.isFinite(Number(origin.lng))) return fallback;
+    return { pois: response.pois, origin: { lat: Number(origin.lat), lng: Number(origin.lng) }, available: true };
+  } catch (_) {
+    return fallback;
+  }
 }
 
 /** 手填/常用/解析出的地点优先；只有空地点或此前就是 GPS 候选时才自动填入 */
