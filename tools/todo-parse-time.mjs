@@ -176,7 +176,9 @@ function findPeriodWord(work, beforeIndex) {
  */
 export function extractTime(text, refDate, refTime) {
   const original = String(text || '');
-  const s = original.replace(/：/g, ':').replace(/\u3000/g, ' ');
+  const s = original.replace(/：/g, ':').replace(/\u3000/g, ' ')
+    .replace(/([零〇一二两三四五六七八九十]{1,3})月([零〇一二两三四五六七八九十]{1,3})([日号])/g,
+      (all, month, day, suffix) => cnToNumber(month) + '月' + cnToNumber(day) + suffix);
   let work = s;
   const ref = /^\d{4}-\d{2}-\d{2}$/.test(String(refDate || '')) ? String(refDate) : '';
   const nowHHmm = /^([01]\d|2[0-3]):[0-5]\d$/.test(String(refTime || '')) ? String(refTime) : '';
@@ -267,9 +269,14 @@ export function extractTime(text, refDate, refTime) {
     const m = /(下下|下|这|本)?(?:周|星期|礼拜)([一二三四五六日天])/.exec(s);
     if (m) {
       const target = WEEK_MAP[m[2]];
+      // 带周前缀按自然周计算，而非最近一次周几再加七天。
       let delta = (target - refDow + 7) % 7;
-      if (m[1] === '下') delta += 7;
-      if (m[1] === '下下') delta += 14;
+      if (m[1]) {
+        const mondayOffset = (refDow + 6) % 7;
+        delta = -mondayOffset + (target + 6) % 7;
+        if (m[1] === '下') delta += 7;
+        if (m[1] === '下下') delta += 14;
+      }
       date = addDays(ref, delta);
       dateExpression = m[0];
       relative = true;
@@ -335,8 +342,8 @@ export function extractTime(text, refDate, refTime) {
       if (singleMatch && isVagueChineseOne(work, singleMatch, !!periodWord)) singleMatch = null;
     }
     if (rangeMatch) {
-      const a = clockToHHmm(rangeMatch[1], periodWord);
-      const b = clockToHHmm(rangeMatch[2], periodWord);
+      const a = clockToHHmm(rangeMatch[1], periodWord || impliedPeriod);
+      const b = clockToHHmm(rangeMatch[2], periodWord || impliedPeriod);
       if (a && b) {
         start = a;
         end = b;
@@ -350,7 +357,7 @@ export function extractTime(text, refDate, refTime) {
       clockExpression = ((explicitPeriod || '') + altMatch[0]).replace(/\s+/g, '');
     }
     if (!start && !clockAmbiguous && singleMatch) {
-      const a = clockToHHmm(singleMatch[1], periodWord);
+      const a = clockToHHmm(singleMatch[1], periodWord || impliedPeriod);
       if (a) {
         start = a;
         clockExpression = ((explicitPeriod || '') + singleMatch[1]).replace(/\s+/g, '');

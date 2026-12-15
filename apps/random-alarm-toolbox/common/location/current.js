@@ -46,6 +46,23 @@ export function formatCoordinateLabel(lat, lng) {
   return '当前位置（' + Number(lat).toFixed(5) + ', ' + Number(lng).toFixed(5) + '）';
 }
 
+/** 数据源适配层：只接受带坐标的真实候选，按球面距离筛选，不猜测楼栋。 */
+export function rankNearbyPlaces(origin, places, radius = 1000) {
+  const valid = (lat, lng) => lat !== null && lng !== null && lat !== '' && lng !== '' && Number.isFinite(Number(lat)) && Number.isFinite(Number(lng)) && Math.abs(Number(lat)) <= 90 && Math.abs(Number(lng)) <= 180;
+  if (!origin || !valid(origin.lat, origin.lng)) return [];
+  const rad = (v) => Number(v) * Math.PI / 180;
+  const seen = new Set();
+  return (Array.isArray(places) ? places : []).filter((p) => p && String(p.name || '').trim() && valid(p.lat, p.lng)).map((p) => {
+    const a = Math.sin(rad(p.lat - origin.lat) / 2) ** 2 + Math.cos(rad(origin.lat)) * Math.cos(rad(p.lat)) * Math.sin(rad(p.lng - origin.lng) / 2) ** 2;
+    const distance = 6371000 * 2 * Math.asin(Math.sqrt(Math.min(1, a)));
+    return { label: String(p.name).trim(), distance, lat: Number(p.lat), lng: Number(p.lng) };
+  }).filter((p) => p.distance <= radius).sort((a, b) => a.distance - b.distance).filter((p) => {
+    if (seen.has(p.label)) return false;
+    seen.add(p.label);
+    return true;
+  }).slice(0, 8);
+}
+
 /** 归一原生/测试结果：成功必须有合法坐标；地理编码失败时用坐标兜底 */
 export function normalizeResult(raw) {
   const r = raw && typeof raw === 'object' ? raw : {};
@@ -71,6 +88,8 @@ export function normalizeResult(raw) {
     accuracy,
     precision,
     address,
+    candidates: rankNearbyPlaces({ lat, lng }, r.pois),
+    poiNotice: '附近场所仅供选择；未返回场所时可手填或选择常用地点，地址不代表具体楼栋。',
     provider: String(r.provider || ''),
     at: Number(r.at) || Date.now()
   };

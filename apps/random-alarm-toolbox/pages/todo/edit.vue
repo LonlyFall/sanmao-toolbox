@@ -131,6 +131,10 @@
         <view v-if="gpsCandidate" class="gps-card">
           <text class="gps-title">当前位置候选（{{ gpsCandidate.precisionText }}）</text>
           <text class="gps-label">{{ gpsCandidate.label }}</text>
+          <text class="gps-sub">{{ gpsCandidate.poiNotice }}</text>
+          <view class="loc-actions">
+            <view v-for="p in gpsCandidate.candidates" :key="p.label" class="loc-btn" @click="pickCommonPlace(p.label)">{{ shortPlace(p.label) }} · {{ Math.round(p.distance) }}米</view>
+          </view>
           <text class="gps-sub">精度约 {{ gpsCandidate.accuracyText }}；只作候选，不覆盖你手填或选中的地点，也不保存轨迹。</text>
           <view class="gps-actions">
             <view class="gps-ignore" @click="clearGpsCandidate"><text>忽略</text></view>
@@ -358,6 +362,8 @@ export default {
       }
       this.gpsCandidate = {
         label: res.label,
+        candidates: res.candidates || [],
+        poiNotice: res.poiNotice,
         lat: res.lat,
         lng: res.lng,
         accuracy: res.accuracy,
