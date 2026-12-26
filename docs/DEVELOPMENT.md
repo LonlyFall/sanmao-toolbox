@@ -1,7 +1,7 @@
 # 开发手册
 
 > 写给**接手的人或自动化代理**：照这一页就能构建、验证、发版，不依赖聊天记录。
-> 最后更新：2026-12-15，对应 Android App 1.2.3 / 契约 v1.8.2。当前文档状态以根目录 `README.md`、`CHANGELOG.md` 与 `contract.md` 为准；本手册保留本机开发流程说明。
+> 最后更新：2026-12-26，对应 Android App 1.2.3 / 契约基线 v1.8.2 / **harness v0.2（提示词 1.9.0）**。当前文档状态以根目录 `README.md`、`CHANGELOG.md` 与 `docs/HARNESS.md` 为准；本手册保留本机开发流程说明。
 
 ---
 
@@ -87,8 +87,9 @@ node test\auth-store.test.mjs     # 登录态存储与表单校验
 node test\user-api.test.mjs       # 登录全流程（临时网关，端口 7803）
 node test\lexicon.test.mjs        # 地点词典客户端联调 56 项（临时网关，端口 7805）
 node test\kb.test.mjs             # 知识库 App 端联调 62 项（临时网关，端口 7806）
-node test\date-resolver.test.mjs  # 日期归一 32 条 + 边界，期望 PASS 47
-node test\advice.test.mjs         # 结构化校验/降级/渲染，期望 PASS 29
+node test\date-resolver.test.mjs  # 日期归一 32 条 + 边界，期望 PASS 56
+node test\advice.test.mjs         # 结构化校验/降级/渲染（v0.1 兼容），期望 PASS 34
+node test\harness.test.mjs        # 模型侧 harness v0.2：证据/决策/校验/渲染/接线（65 项）
 node test\todo-parse.test.mjs     # #14 解析客户端 36 项（假网关，不依赖模型）
 
 cd %MMBOX_HOME%
@@ -326,7 +327,7 @@ App 端入口在 `pages/todo/edit.vue`：新建时默认「一句话」，识别
 
 ## 八、模型侧现状（避免重复劳动）
 
-**P1 起改为代码主导的结构化输出，不要退回“加禁令”路线。** 日期由 `date-resolver.js` 算，模型只填 `todo-advice-v0.1` JSON；`advice.js` 校验日期/数值/钟点，失败走确定性模板；`client.js` 负责代码预查天气。语气 A（安全模板）默认，B 为灰度档（`adviceTone:'B'`），默认关闭。
+**P1 起改为代码主导的结构化输出，不要退回“加禁令”路线。** 日期由 `date-resolver.js` 算，`client.js` 负责代码预查天气；自 harness v0.2 起，模型只填 `todo-advice-v0.2` 决策（`verdict / focus_slots / evidence_ids / risks / actions / unknowns`，**没有 `advice_text`**），`harness/evidence.js` 把信息归一成 facts+gaps，`validateDecision` 校验引用与支撑，`renderDecision` 用事实插值成正文，失败走确定性兜底。完整口径见 `docs/HARNESS.md`（旧 `advice.js` v0.1 仅保留兼容单测）。
 
 已经用三轮数据证明“加禁令”无效：
 
@@ -339,5 +340,6 @@ App 端入口在 `pages/todo/edit.vue`：新建时默认「一句话」，识别
 P1 验收结果（2026-12-14）：20 条硬门禁 3 轮全绿（漏查/幻觉/参数/格式 0 问题），32 条日期专项（v0.1.1）3 轮映射与语义 100%；室内“今晚=次日”由日期锚点 + 日期校验兜住。报告见 `docs/reports/contract-gate-p1-r1-r3.md` 与 `docs/reports/date-gate-p1-r1-r3.md`。
 剩余不确定项见 issue #10「困境」与 #9（定性表述）。
 
-#14 沿用同一条路线：相对日期由 `tools/todo-parse-time.mjs` 按 `reference_now` 计算，词库只读请求里的快照，模型只负责事项/地点与结构化输出；不要把日期算术或词库查询重新交给模型。
+**harness v0.2 严格验收（2026-12-26）**：`contract-gate.mjs` 与 `date-gate.mjs` 已改为零容忍——漏查、误调、参数、幻觉、空泛、格式、分类、时段改写、schema 失败、降级、日期改写、决策校验失败、缺口未披露任一 > 0 即失败；决策级检查 `verdict / unknowns / evidenceIds / fallback` 与数据缺口披露见 `docs/HARNESS.md` §6.2。决策调用固定 `temperature:0`。真模型 qwen3.5-9b 的 20 条 × 3 轮与 32 条 × 3 轮均通过：`docs/reports/contract-gate-harness-v0.2-r1-r3.md`、`docs/reports/date-gate-harness-v0.2-r1-r3.md`。
 
+#14 沿用同一条路线：相对日期由 `tools/todo-parse-time.mjs` 按 `reference_now` 计算，词库只读请求里的快照，模型只负责事项/地点与结构化输出；不要把日期算术或词库查询重新交给模型。

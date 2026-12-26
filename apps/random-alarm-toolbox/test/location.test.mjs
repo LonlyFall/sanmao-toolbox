@@ -82,9 +82,8 @@ check('buildUserMessage 带入地点行', msg.indexOf('待办：写作业') >= 0
 check('未提供地点时旧格式不变', buildUserMessage({ title: '写作业', mode: 'daily' }).indexOf('地点：') < 0);
 let captured = null;
 const fakeAdvice = {
-  schema_version: 'todo-advice-v0.1', need_weather: false, date: '2026-12-14', city: '',
-  time_slots_used: [], risk_flags: [], advice_text: '建议 **19:00** 前完成，地点在 **图书馆三楼**。', confidence: 0.9,
-  date_resolution: { raw_expression: '(无日期)', resolved_date: '2026-12-14', resolved_period: 'unspecified', is_relative: false, ambiguous: false }
+  schema_version: 'todo-advice-v0.2', verdict: 'suitable', focus_slots: [], evidence_ids: [],
+  risks: [], actions: ['go_as_planned'], unknowns: [], confidence: 0.9
 };
 const agent = createAgent({
   modelBase: 'http://fake-model', modelName: 'qwen-test', gatewayBase: 'http://fake-gw', city: '广州',

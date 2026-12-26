@@ -9,6 +9,20 @@
 
 ## [Unreleased]
 
+### 新增
+
+- 模型侧 harness v0.2（#18）：Evidence 归一（facts / gaps / required_unknowns）、`todo-advice-v0.2` 决策 schema（无 `advice_text`）、`validateDecision` 语义校验、`renderDecision` 确定性渲染；client 接入后无数据/无时段时不再让模型写结论
+- `common/agent/harness/`：`evidence.js`、`contract.js`、`validate.js`、`render.js`；设计与阈值见 `docs/HARNESS.md`
+- `test/harness.test.mjs` 65 项；真模型严格全量：`contract-gate` 20 条 × 3 轮、`date-gate` 32 条 × 3 轮全部通过，见 `docs/reports/contract-gate-harness-v0.2-r1-r3.md`、`docs/reports/date-gate-harness-v0.2-r1-r3.md`
+
+### 变更
+
+- 提示词 1.8.2 → **1.9.0**：模型只输出决策（verdict / focus_slots / evidence_ids / risks / actions / unknowns），正文由代码按事实插值
+- `tools/mock-model-server.mjs` 支持返回 `todo-advice-v0.2` 决策；`test/location.test.mjs` 的假模型响应改为 v0.2
+- 验收标准严格化（`contract-gate.mjs` / `date-gate.mjs`）：异常、漏查、误调、参数非法、幻觉、空泛、格式、分类、时段改写、schema 失败、降级、日期改写、决策校验失败、缺口未披露任一 > 0 即失败；新增决策级检查（verdict/unknowns/evidence/fallback）与数据缺口披露检查
+- 决策调用 `temperature` 0.5 → **0**（贪心解码），保证结构化决策在严格门禁下可复现；严格口径首跑曾暴露 4 次偶发降级（unknown_mismatch / risk_unsupported / evidence_invalid ×2）
+- 从归档报告重建 `docs/reports/date-evalset-v0.1.1.jsonl`（32 条，当前 resolver 逐条核对 32/32 一致）；`date-gate.mjs` 适配 harness v0.2 决策检查
+
 ### 修复
 
 - 「出门学习」被判成室内（#14）：新增「去/到/前往 + 地点」「出门/出去/外出」判定，优先于"学习/开会"等室内动作词

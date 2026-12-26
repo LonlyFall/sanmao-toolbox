@@ -5,6 +5,11 @@
 **适用对象**：模型侧（模型服务与调优）、客户端侧（App 与工具网关）  
 **上游依据**：《智能待办_模型选型与接口要求》（2026-12-09）
 
+> **2026-12-26 现状**：模型侧已切换到 **harness v0.2 / prompt 1.9.0**，
+> 模型输出 `todo-advice-v0.2` 决策（无 `advice_text`），Evidence 归一、校验门禁与确定性渲染见
+> [`docs/HARNESS.md`](docs/HARNESS.md)。本文以下 §4–§7、附录 A/B 保留 v1.8.2（`todo-advice-v0.1`）
+> 基线原文，仅作历史对照；两者冲突时，以 `docs/HARNESS.md` 与 `common/agent/harness/` 为准。
+
 > **给模型侧的三句话**
 >
 > 1. 你只需要跑一个 OpenAI 兼容的 `/v1/chat/completions`，参数按 §4.2 收，未知字段忽略即可。

@@ -146,6 +146,7 @@ CHANGELOG.md                版本更新记录
 - [应用开发与 Android 权限说明](apps/random-alarm-toolbox/README.md)
 - [工具脚手架使用说明](tools/README.md)
 - [智能待办接入契约](contract.md)
+- [模型侧 harness v0.2（Evidence / 决策 / 校验 / 渲染）](docs/HARNESS.md)
 - [用户与知识库 API](docs/USER-API.md)
 - [更新日志](CHANGELOG.md)
 
@@ -161,7 +162,7 @@ CHANGELOG.md                版本更新记录
 <!-- auto:begin 由 .github/workflows/update-readme.yml 生成，改动会在下次 push 时被覆盖 -->
 ## 最近更新
 
-当前版本 **1.6.2**（Android 1.2.3 · 契约 v1.8.2）。
+当前版本 **1.6.2**（Android 1.2.3 · 契约基线 v1.8.2 · harness v0.2 / 提示词 1.9.0）。
 
 ### 1.2.2（2026-12-14）
 

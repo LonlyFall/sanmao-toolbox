@@ -1,29 +1,26 @@
 /**
- * 待办建议客户端（#10 P1）
+ * 待办建议客户端（harness v0.2）
  * ------------------------------------------------------------------
  * 代码主导：
- *   1) classifyTodo 判断室内/户外；
- *   2) resolveTodoDate 用代码算日期（待办日期优先，缺日期按今天）；
- *   3) 户外由代码先查天气（不交给模型决定是否查）；
- *   4) 模型只输出 todo-advice-v0.1 JSON schema；
- *   5) 代码校验日期/字段/数值/钟点，失败走确定性降级模板；
- *   6) 正文由代码渲染（A 安全模板默认，B 灰度语气默认关）。
+ *   1) classifyTodo 判断室内/户外；resolveTodoDate 算日期；
+ *   2) 户外由代码先查天气（不交给模型决定是否查）；
+ *   3) buildEvidence 把日期/地点/天气归一成 facts + gaps + required_unknowns；
+ *   4) 模型只输出 todo-advice-v0.2「决策」JSON（没有 advice_text）；
+ *   5) validateDecision 校验引用/时段/结论/风险/行动，失败走确定性兜底；
+ *   6) renderDecision 用「决策 + 事实」确定性生成正文。
  *
- * 不再把"是否调用工具"交给模型：日期与分类已经是确定性的，
- * 模型乱调工具只会引入参数非法与漏查。
+ * 必须判 unknown 的场景（无 hourly / 诉求时段无数据 / 超出可查范围 /
+ * 天气工具失败）由代码直接给确定性结果，不再问模型。
  */
 
 import { buildSystemPrompt, buildUserMessage, PROMPT_VERSION } from './prompt.js';
 import { classifyTodo } from '../parse/intent.js';
 import { resolveTodoDate, addDays } from '../parse/date-resolver.js';
-import {
-  ADVICE_SCHEMA,
-  parseAdvice,
-  validateAdvice,
-  renderAdvice,
-  safeFallback,
-  clarifyText
-} from './advice.js';
+import { parseAdvice, clarifyText } from './advice.js';
+import { buildEvidence, buildEvidencePrompt } from '../harness/evidence.js';
+import { DECISION_SCHEMA, DECISION_SCHEMA_VERSION } from '../harness/contract.js';
+import { validateDecision } from '../harness/validate.js';
+import { renderDecision, fallbackDecision } from '../harness/render.js';
 
 export const AGENT_ERRORS = {
   MODEL_UNREACHABLE: 'MODEL_UNREACHABLE',
@@ -94,7 +91,8 @@ export function createAgent(options) {
       // 强制关闭思考：LM Studio 的开关会被重载重置，
       // 实测 reasoning_effort=none 能让 reasoning_tokens 归零
       reasoning_effort: 'none',
-      temperature: 0.5,
+      // 结构化决策可复现：用贪心解码，避免同一输入在严格门禁里随机冒出新错误
+      temperature: 0,
       top_p: 0.8,
       top_k: 20,
       max_tokens: 1000,
@@ -218,7 +216,9 @@ export function createAgent(options) {
       schemaOk: true,
       degraded: '',
       riskFlags: [],
-      dateGuard: []
+      timeGuard: [],
+      dateGuard: [],
+      harness: { version: DECISION_SCHEMA_VERSION }
     };
 
     const plan = classifyTodo({ title: todo.title, note: todo.note, city, today });
@@ -274,21 +274,76 @@ export function createAgent(options) {
       }
     }
 
-    const notes = [];
-    if (plan.mode === 'indoor') {
-      notes.push('系统判断：室内事项，本次没有天气数据。advice_text 不要写天气数值。');
-    } else if (plan.mode === 'outdoor') {
-      if (payloads.length) {
-        notes.push('系统已代查天气，数据在随后的工具消息里；advice_text 只能使用这些数据。');
-      } else if (toolError) {
-        notes.push('系统尝试查询天气但失败了；advice_text 不要写天气数值或“已查询”。');
-      } else {
-        notes.push('待办日期超出可查的三天范围；advice_text 不要写天气数值，直说查不到。');
+    // harness 证据层：所有信息在这里归一成 facts + gaps，模型只读不取
+    const evidence = buildEvidence({
+      resolver: resolution,
+      plan,
+      payloads,
+      place: todo.place,
+      toolError,
+      outOfRange
+    });
+    trace.harness = {
+      version: DECISION_SCHEMA_VERSION,
+      facts: evidence.facts.length,
+      gaps: evidence.gaps.length,
+      requiredUnknowns: evidence.requiredUnknowns.slice(),
+      focusSlotsAllowed: evidence.focusSlotsAllowed.slice(),
+      verdictMustBeUnknown: evidence.verdictMustBeUnknown,
+      dataStatus: evidence.dataStatus
+    };
+
+    // 代码已经知道必须判 unknown（无 hourly / 时段无数据 / 超出范围 / 工具失败）：
+    // 不用再叫模型猜，直接用确定性决策渲染，并说明缺的是什么。
+    if (plan.mode === 'outdoor' && evidence.verdictMustBeUnknown) {
+      const decision = fallbackDecision(evidence);
+      const check = validateDecision({ decision, evidence, plan });
+      if (check.ok) {
+        const rendered = renderDecision({
+          decision,
+          evidence,
+          resolver: resolution,
+          tone,
+          mode: opts.mode === 'compact' ? 'compact' : 'daily',
+          title: todo.title
+        });
+        trace.action = 'advice_unknown';
+        trace.verdict = decision.verdict;
+        trace.unknowns = decision.unknowns.slice();
+        trace.risks = [];
+        trace.actions = decision.actions.slice();
+        trace.evidenceIds = [];
+        trace.riskFlags = decision.unknowns.slice();
+        trace.dataStatus = rendered.dataStatus;
+        trace.harnessNotes = rendered.notes;
+        trace.schemaOk = true;
+        trace.degraded = '';
+        trace.latencyMs = Date.now() - started;
+        return { ok: true, content: rendered.content, errorCode: '', trace };
       }
     }
 
+    const notes = [];
+    if (plan.mode === 'indoor') {
+      notes.push('系统判断：室内事项，本次没有天气数据。按规则 8 输出决策。');
+    } else if (plan.mode === 'outdoor') {
+      if (payloads.length) {
+        notes.push('系统已代查天气，事实见 Evidence；只能引用其中的 fact id。');
+      } else if (toolError) {
+        notes.push('系统尝试查询天气但失败了；只能按 Evidence 输出决策。');
+      } else {
+        notes.push('待办日期超出可查的三天范围；只能按 Evidence 输出决策。');
+      }
+    }
+
+    const evidenceText = buildEvidencePrompt(evidence);
     const messages = [
-      { role: 'system', content: notes.length ? systemMessage.content + '\n\n' + notes.join('\n') : systemMessage.content },
+      {
+        role: 'system',
+        content: systemMessage.content
+          + (notes.length ? '\n\n' + notes.join('\n') : '')
+          + '\n\n' + evidenceText
+      },
       {
         role: 'user',
         content: buildUserMessage({
@@ -309,11 +364,11 @@ export function createAgent(options) {
       messages.push({ role: 'tool', tool_call_id: prefetched.call.id, content: JSON.stringify(prefetched.payload) });
     }
 
-    // 第一次结构化调用
+    // 第一次结构化调用：只收 todo-advice-v0.2 决策（没有 advice_text 字段）
     let choice;
     try {
       trace.rounds += 1;
-      choice = await callModel(messages, { schema: ADVICE_SCHEMA });
+      choice = await callModel(messages, { schema: DECISION_SCHEMA });
     } catch (e) {
       trace.latencyMs = Date.now() - started;
       log('[agent] model failed', e.code, e.message);
@@ -327,11 +382,11 @@ export function createAgent(options) {
       messages.push({ role: 'assistant', content: String(choice.message.content || '') });
       messages.push({
         role: 'user',
-        content: '上面的回答不是合法 JSON。请只输出一个符合 todo-advice-v0.1 的 JSON 对象，不要代码块，不要额外文字。'
+        content: '上面的回答不是合法 JSON。请只输出一个符合 todo-advice-v0.2 的 JSON 对象，不要代码块，不要额外文字。'
       });
       try {
         trace.rounds += 1;
-        choice = await callModel(messages, { schema: ADVICE_SCHEMA });
+        choice = await callModel(messages, { schema: DECISION_SCHEMA });
         parsed = parseAdvice(choice.message.content);
       } catch (e) {
         trace.latencyMs = Date.now() - started;
@@ -339,55 +394,70 @@ export function createAgent(options) {
       }
     }
 
-    let content = '';
+    let decision = null;
+    let usedFallback = false;
     if (!parsed.ok) {
       trace.schemaOk = false;
       trace.degraded = 'schema_invalid';
-      content = safeFallback({ resolver: resolution, plan, payloads, title: todo.title, code: 'schema_invalid' });
+      usedFallback = true;
     } else {
-      trace.adviceJson = parsed.json;
-      const check = validateAdvice({
-        json: parsed.json,
-        resolver: resolution,
-        plan,
-        payloads,
-        title: todo.title,
-        note: todo.note,
-        place: todo.place
-      });
+      trace.modelDecision = parsed.json;
+      const check = validateDecision({ decision: parsed.json, evidence, plan });
       trace.schemaOk = check.schemaValid !== false;
       trace.riskFlags = check.riskFlags || [];
       trace.timeGuard = check.timeGuard || [];
       trace.dateGuard = check.dateGuard || [];
-      trace.modelDate = parsed.json.date_resolution && parsed.json.date_resolution.resolved_date;
-      trace.modelDateField = parsed.json.date;
-
-      if (check.errorCode === AGENT_ERRORS.NO_WEATHER_DATA) {
-        trace.latencyMs = Date.now() - started;
-        trace.noDataClaim = true;
-        return { ok: false, content: '', errorCode: AGENT_ERRORS.NO_WEATHER_DATA, trace };
-      }
-
-      if (!check.ok) {
-        trace.degraded = check.degraded || 'schema_invalid';
-        content = safeFallback({
-          resolver: resolution,
-          plan,
-          payloads,
-          title: todo.title,
-          code: trace.degraded
-        });
+      if (check.ok) {
+        decision = parsed.json;
+        trace.degraded = '';
       } else {
-        trace.degraded = check.degraded || '';
-        content = renderAdvice({ tone, resolver: resolution, adviceText: check.adviceText });
+        trace.degraded = check.degraded || 'schema_invalid';
+        usedFallback = true;
       }
     }
 
-    // 最后一道：正文不合法或空 → 确定性模板
+    // 校验失败 / JSON 两次都不合法 → 确定性兜底决策（仍然只引用 facts）
+    if (!decision) decision = fallbackDecision(evidence);
+    let rendered = renderDecision({
+      decision,
+      evidence,
+      resolver: resolution,
+      tone,
+      mode: opts.mode === 'compact' ? 'compact' : 'daily',
+      title: todo.title
+    });
+    let content = rendered.content;
+
+    trace.verdict = decision.verdict;
+    trace.risks = decision.risks.slice();
+    trace.actions = decision.actions.slice();
+    trace.unknowns = decision.unknowns.slice();
+    trace.evidenceIds = decision.evidence_ids.slice();
+    trace.dataStatus = rendered.dataStatus;
+    trace.harnessNotes = rendered.notes;
+    trace.fallback = usedFallback;
+    trace.harness = Object.assign({}, trace.harness, {
+      verdict: decision.verdict,
+      risks: decision.risks.slice(),
+      actions: decision.actions.slice(),
+      unknowns: decision.unknowns.slice(),
+      evidenceIds: decision.evidence_ids.slice(),
+      fallback: usedFallback
+    });
+
+    // 最后一道：渲染结果不合法或空 → 再用确定性兜底决策渲染一次
     if (!content || /^\s*[{[]/.test(content)) {
       trace.schemaOk = false;
       if (!trace.degraded) trace.degraded = 'format_invalid';
-      content = safeFallback({ resolver: resolution, plan, payloads, title: todo.title, code: trace.degraded });
+      rendered = renderDecision({
+        decision: fallbackDecision(evidence),
+        evidence,
+        resolver: resolution,
+        tone,
+        mode: opts.mode === 'compact' ? 'compact' : 'daily',
+        title: todo.title
+      });
+      content = rendered.content;
     }
 
     trace.latencyMs = Date.now() - started;

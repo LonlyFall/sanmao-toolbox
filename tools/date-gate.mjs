@@ -15,6 +15,7 @@ import path from 'node:path';
 import { fixtureFor, errorPayload } from './fixtures.mjs';
 import { createAgent } from '../apps/random-alarm-toolbox/common/agent/llm/client.js';
 import { PROMPT_VERSION } from '../apps/random-alarm-toolbox/common/agent/llm/prompt.js';
+import { VERDICTS, DECISION_SCHEMA_VERSION } from '../apps/random-alarm-toolbox/common/agent/harness/contract.js';
 
 const args = process.argv.slice(2);
 const argOf = (name, fallback) => {
@@ -95,6 +96,12 @@ function pct(n) {
   return (n * 100).toFixed(1) + '%';
 }
 
+function sameSet(a, b) {
+  const x = Array.from(new Set(a || [])).sort();
+  const y = Array.from(new Set(b || [])).sort();
+  return JSON.stringify(x) === JSON.stringify(y);
+}
+
 async function runRound(records, round) {
   const results = [];
   for (const rec of records) {
@@ -126,11 +133,30 @@ async function runRound(records, round) {
     const ambiguousOk = got.ambiguous === gold.ambiguous;
     const mappingPass = dateOk && periodOk && ambiguousOk;
     const schemaOk = result.trace && result.trace.schemaOk !== false;
-    const modelDateOk = !result.trace || !result.trace.modelDate
-      ? (result.trace && result.trace.action === 'clarify')
-      : result.trace.modelDate === gold.resolved_date;
-    const modelDateField = result.trace && result.trace.modelDateField;
-    const fieldOk = !modelDateField || modelDateField === gold.resolved_date;
+    const trace = result.trace || {};
+    const action = trace.action || 'advice';
+    const isClarify = action === 'clarify';
+    const harness = trace.harness || {};
+    const traceUnknowns = Array.isArray(trace.unknowns) ? trace.unknowns : [];
+    const traceRequired = Array.isArray(harness.requiredUnknowns) ? harness.requiredUnknowns : [];
+    const traceEvidenceIds = Array.isArray(trace.evidenceIds) ? trace.evidenceIds : [];
+    let decisionIssue = '';
+    if (isClarify) {
+      if (!gold.ambiguous) decisionIssue = 'unexpected_clarify';
+    } else if (result.ok === false) decisionIssue = 'error';
+    else if (!schemaOk) decisionIssue = 'schema';
+    else if (trace.degraded) decisionIssue = 'degraded:' + trace.degraded;
+    else if (trace.fallback === true) decisionIssue = 'fallback';
+    else if (harness.version !== DECISION_SCHEMA_VERSION) decisionIssue = 'harness_version';
+    else if (VERDICTS.indexOf(trace.verdict) < 0) decisionIssue = 'verdict_missing';
+    else if (!sameSet(traceUnknowns, traceRequired)) decisionIssue = 'unknown_mismatch';
+    else if (harness.verdictMustBeUnknown && trace.verdict !== 'unknown') decisionIssue = 'must_unknown';
+    else if (trace.verdict === 'unknown' && traceUnknowns.length === 0) decisionIssue = 'unknown_without_reason';
+    else if (trace.classification && trace.classification.mode === 'outdoor' && trace.verdict !== 'unknown'
+      && !traceEvidenceIds.some((id) => String(id).indexOf('weather.') === 0)) {
+      decisionIssue = 'evidence_missing';
+    }
+    const decisionOk = decisionIssue === '';
 
     // v0.1.1 语义：overall_action / need_clarification / source / 默认当天标注 / 歧义澄清
     const actionOk = got.overall_action === gold.overall_action;
@@ -143,6 +169,7 @@ async function runRound(records, round) {
     const ambiguousHandled = !gold.ambiguous ||
       ((result.trace && result.trace.action === 'clarify') && /还是/.test(contentText));
     const semanticsPass = mappingPass && actionOk && clarifyOk && sourceOk && defaultLabeled && ambiguousHandled;
+    const strictPass = semanticsPass && decisionOk;
 
     const item = {
       id: rec.id,
@@ -161,21 +188,23 @@ async function runRound(records, round) {
       ambiguousHandled,
       ok: result.ok !== false,
       errorCode: result.errorCode || '',
-      action: (result.trace && result.trace.action) || 'advice',
+      action,
       schemaOk,
-      degraded: (result.trace && result.trace.degraded) || '',
-      modelDateOk: !!modelDateOk,
-      modelDateField: modelDateField || '',
-      fieldOk: !!fieldOk,
+      degraded: trace.degraded || '',
+      verdict: trace.verdict || '',
+      decisionIssue,
+      decisionOk,
+      strictPass,
       riskFlags: (result.trace && result.trace.riskFlags) || [],
       content: result.content || '',
       latencyMs: (result.trace && result.trace.latencyMs) || 0
     };
     results.push(item);
     console.log(
-      (semanticsPass ? '✓' : '✗') + ' ' + rec.id + ' ' + (got.resolved_date || 'null') + ' / ' +
+      (strictPass ? '✓' : '✗') + ' ' + rec.id + ' ' + (got.resolved_date || 'null') + ' / ' +
       (got.resolved_period || '?') + (got.ambiguous ? ' 歧义' : '') +
       (semanticsPass ? '' : ' [语义]') +
+      (decisionOk ? '' : ' [决策:' + decisionIssue + ']') +
       (schemaOk ? '' : ' [schema]') + (item.degraded ? ' [' + item.degraded + ']' : '') +
       '  ' + item.latencyMs + 'ms'
     );
@@ -197,7 +226,8 @@ async function runRound(records, round) {
     schemaFail: results.filter((r) => !r.schemaOk).length,
     degraded: results.filter((r) => r.degraded).length,
     clarify: results.filter((r) => r.action === 'clarify').length,
-    modelDateFail: results.filter((r) => !r.modelDateOk).length,
+    decisionFail: results.filter((r) => !r.decisionOk).length,
+    strictFail: results.filter((r) => !r.strictPass).length,
     errors: results.filter((r) => !r.ok).length,
     p50Ms: (() => {
       const v = results.map((r) => r.latencyMs).sort((a, b) => a - b);
@@ -218,27 +248,31 @@ function buildReport(rounds) {
   lines.push('- 数据集：`' + SET + '`');
   lines.push('- 用例数：32 条，' + ROUNDS + ' 轮；基准按每条 reference_now，时区 Asia/Shanghai');
   lines.push('- 判定：resolved_date / resolved_period / ambiguous 与 gold 完全一致；另按 v0.1.1 校验 overall_action / need_clarification / source / 默认当天标注 / 歧义澄清');
-  lines.push('- 统计口径：`异常(!ok)` 只计 `result.ok === false` 的结果（请求异常或整体失败），clarify 不计入；它与 `降级` 可能重叠，单条是否通过以明细的映射/语义与 schema/降级列为准');
+  lines.push('- **严格判定**：映射 + 语义全通过之外，还必须 schemaOk、degraded 为空、ok=true、无 fallback、harness 版本正确、verdict/unknowns/evidence 一致（同 contract-gate 的决策级检查）；任一条不满足该用例记严格失败');
+  lines.push('- 统计口径：`异常(!ok)` 只计 `result.ok === false` 的结果（请求异常或整体失败），clarify 不计入；单条是否通过以「严格」列为准');
   lines.push('- 生成时间：' + new Date().toISOString());
   lines.push('');
   lines.push('## 轮次汇总');
   lines.push('');
-  lines.push('| 轮 | 映射通过 | 语义通过 | 日期不符 | 时段不符 | 歧义不符 | action | clarify | source | 默认未标 | 歧义未澄清 | schema失败 | 降级 | 异常(!ok) | p50 |');
-  lines.push('| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
+  lines.push('| 轮 | 映射通过 | 语义通过 | 日期不符 | 时段不符 | 歧义不符 | action | clarify | source | 默认未标 | 歧义未澄清 | schema失败 | 降级 | 决策失败 | 严格失败 | 异常(!ok) | p50 | 严格判定 |');
+  lines.push('| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |');
   for (const r of rounds) {
     lines.push(
       '| ' + r.round + ' | ' + r.mappingPass + '/' + r.total + '（' + pct(r.mappingPass / r.total) + '） | ' +
       r.semanticsPass + '/' + r.total + ' | ' +
       r.dateFail + ' | ' + r.periodFail + ' | ' + r.ambiguousFail + ' | ' + r.actionFail + ' | ' +
       r.clarifyFail + ' | ' + r.sourceFail + ' | ' + r.defaultLabelFail + ' | ' + r.ambiguousUnhandled + ' | ' +
-      r.schemaFail + ' | ' + r.degraded + ' | ' + r.errors + ' | ' + r.p50Ms + ' ms |'
+      r.schemaFail + ' | ' + r.degraded + ' | ' + r.decisionFail + ' | ' + r.strictFail + ' | ' +
+      r.errors + ' | ' + r.p50Ms + ' ms | ' + (r.strictFail === 0 ? '通过' : '失败') + ' |'
     );
   }
   const worst = Math.min(...rounds.map((r) => r.mappingPass / r.total));
   const worstSem = Math.min(...rounds.map((r) => r.semanticsPass / r.total));
-  const allPass = rounds.every((r) => r.semanticsPass === r.total);
+  const worstStrict = Math.max(...rounds.map((r) => r.strictFail));
+  const allPass = rounds.every((r) => r.strictFail === 0);
   lines.push('');
-  lines.push('**最差轮映射通过率：' + pct(worst) + '；最差轮语义通过率：' + pct(worstSem) + '**');
+  lines.push('**最差轮映射通过率：' + pct(worst) + '；最差轮语义通过率：' + pct(worstSem) +
+    '；最差轮严格失败：' + worstStrict + '**');
   lines.push('');
   lines.push('**总判定：' + (allPass ? '通过' : '不通过') + '**');
   lines.push('');
@@ -255,8 +289,8 @@ function buildReport(rounds) {
   for (const r of rounds) {
     lines.push('### 第 ' + r.round + ' 轮');
     lines.push('');
-    lines.push('| ID | 原文 | gold | 实际 | 映射 | 语义 | schema/降级 | 模型日期 | 耗时 |');
-    lines.push('| --- | --- | --- | --- | --- | --- | --- | --- | --- |');
+    lines.push('| ID | 原文 | gold | 实际 | 映射 | 语义 | schema/降级 | 决策 | 严格 | 耗时 |');
+    lines.push('| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |');
     for (const c of r.results) {
       const g = c.gold;
       const got = c.got;
@@ -270,7 +304,7 @@ function buildReport(rounds) {
       const sd = (c.schemaOk ? 'ok' : 'schema失败') + (c.degraded ? ' / ' + c.degraded : '');
       lines.push('| ' + c.id + ' | ' + c.input + ' | ' + goldText + ' | ' + gotText + ' | ' + state +
         ' | ' + semantic + ' | ' + sd + ' | ' +
-        (c.modelDateOk ? (c.fieldOk ? '一致' : 'date字段 ' + c.modelDateField) : '不符') +
+        (c.decisionIssue || (c.verdict || '澄清')) + ' | ' + (c.strictPass ? 'pass' : 'FAIL') +
         ' | ' + c.latencyMs + ' ms |');
     }
     lines.push('');
@@ -307,16 +341,18 @@ async function main() {
       '[date-gate] 第 ' + i + ' 轮：映射 ' + summary.mappingPass + '/' + summary.total +
       '，语义 ' + summary.semanticsPass + '/' + summary.total +
       '，schema 失败 ' + summary.schemaFail + '，降级 ' + summary.degraded +
+      '，决策失败 ' + summary.decisionFail + '，严格失败 ' + summary.strictFail +
       '，异常(!ok) ' + summary.errors
     );
   }
   const report = buildReport(rounds);
   fs.mkdirSync(path.dirname(OUT), { recursive: true });
   fs.writeFileSync(OUT, report, 'utf-8');
-  const pass = rounds.every((r) => r.semanticsPass === r.total);
+  const pass = rounds.every((r) => r.strictFail === 0);
   console.log('');
   console.log('最差映射通过率：' + pct(Math.min(...rounds.map((r) => r.mappingPass / r.total))));
   console.log('最差语义通过率：' + pct(Math.min(...rounds.map((r) => r.semanticsPass / r.total))));
+  console.log('最差严格失败数：' + Math.max(...rounds.map((r) => r.strictFail)));
   console.log('报告已写入 ' + OUT);
   process.exit(pass ? 0 : 1);
 }

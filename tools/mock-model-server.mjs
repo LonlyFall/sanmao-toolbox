@@ -14,6 +14,10 @@
  */
 
 import http from 'node:http';
+import { classifyTodo } from '../apps/random-alarm-toolbox/common/agent/parse/intent.js';
+import { buildEvidence } from '../apps/random-alarm-toolbox/common/agent/harness/evidence.js';
+import { DECISION_SCHEMA_VERSION } from '../apps/random-alarm-toolbox/common/agent/harness/contract.js';
+import { decisionSupport } from '../apps/random-alarm-toolbox/common/agent/harness/validate.js';
 
 const args = process.argv.slice(2);
 const argOf = (name, fallback) => {
@@ -184,6 +188,56 @@ function indoorText(todo) {
   return '安排在精力最好的时段做，先完成最关键的一步，其余顺延。';
 }
 
+/** todo-advice-v0.2：mock 只输出结构化决策，正文交给 harness 渲染 */
+function decisionFromMessages(messages, payload) {
+  const today = systemToday(messages);
+  const city = systemCity(messages);
+  const title = todoText(messages);
+  const user = messages.find((m) => m.role === 'user');
+  const dm = user && /resolved_date:\s*(\d{4}-\d{2}-\d{2})/.exec(user.content || '');
+  const pm = user && /resolved_period:\s*(\S+)/.exec(user.content || '');
+  const resolved = dm ? dm[1] : today;
+  const plan = classifyTodo({ title, city, today });
+  const evidence = buildEvidence({
+    resolver: { resolved_date: resolved, resolved_period: pm ? pm[1] : 'unspecified', today },
+    plan,
+    payloads: payload && payload.ok ? [payload] : [],
+    toolError: plan.mode === 'outdoor' && !!payload && payload.ok === false
+  });
+  const decision = {
+    schema_version: DECISION_SCHEMA_VERSION,
+    verdict: 'suitable',
+    focus_slots: [],
+    evidence_ids: [],
+    risks: [],
+    actions: ['go_as_planned'],
+    unknowns: evidence.requiredUnknowns.slice(),
+    confidence: 0.9
+  };
+  if (plan.mode !== 'outdoor') return decision;
+  if (evidence.verdictMustBeUnknown) {
+    decision.verdict = 'unknown';
+    decision.actions = [];
+    return decision;
+  }
+  const weatherFacts = evidence.facts.filter((f) => String(f.id || '').indexOf('weather.') === 0);
+  if (evidence.need === 'hourly' && evidence.focusSlotsAllowed.length) {
+    const slot = evidence.focusSlotsAllowed[0];
+    decision.focus_slots = [slot];
+    const picked = weatherFacts.filter((f) => f.id.indexOf('.hourly.' + slot + '.') >= 0).slice(0, 4);
+    decision.evidence_ids = (picked.length ? picked : weatherFacts.slice(0, 4)).map((f) => f.id);
+  } else {
+    decision.evidence_ids = weatherFacts.slice(0, 4).map((f) => f.id);
+  }
+  const support = decisionSupport(evidence, decision);
+  if (support.risk.rain) {
+    decision.verdict = 'caution';
+    decision.risks = ['rain'];
+    decision.actions = ['bring_umbrella'];
+  }
+  return decision;
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
 
@@ -215,7 +269,16 @@ const server = http.createServer(async (req, res) => {
   const city = systemCity(messages);
   const payload = lastToolPayload(messages);
 
-  // 结构化输出（#10 P1）：模型只填 JSON schema
+  // harness v0.2：模型只输出 todo-advice-v0.2 决策
+  if (body.response_format && body.response_format.json_schema
+    && body.response_format.json_schema.name === 'todo_advice_decision') {
+    return send(res, 200, completion({
+      role: 'assistant',
+      content: JSON.stringify(decisionFromMessages(messages, payload))
+    }, 'stop'));
+  }
+
+  // 旧结构化输出（#10 P1）：模型只填 JSON schema（保留给旧脚本）
   if (body.response_format) {
     const resolved = systemResolved(messages) || today;
     const text = payload ? finalText(todo, payload, city) : indoorText(todo);

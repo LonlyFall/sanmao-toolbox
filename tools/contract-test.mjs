@@ -21,11 +21,11 @@ const argOf = (name, fallback) => {
   return i >= 0 && args[i + 1] ? args[i + 1] : fallback;
 };
 
-// 默认用 App 里的冻结版 prompt.js；试新措辞时用 --prompt 指向副本，避免改到真源
+// 旧自由文本契约脚本固定读 prompt-legacy.js（1.8.2）；新决策链路见 prompt.js / harness
 const PROMPT_ARG = argOf('--prompt', '');
 const PROMPT_PATH = PROMPT_ARG
   ? path.resolve(process.cwd(), PROMPT_ARG)
-  : fileURLToPath(new URL('../apps/random-alarm-toolbox/common/agent/llm/prompt.js', import.meta.url));
+  : fileURLToPath(new URL('../apps/random-alarm-toolbox/common/agent/llm/prompt-legacy.js', import.meta.url));
 const {
   buildSystemPrompt,
   buildUserMessage,
