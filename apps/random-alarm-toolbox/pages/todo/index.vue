@@ -15,6 +15,23 @@
       <text>还没配置模型地址，点这里设置</text>
     </view>
 
+    <view v-if="todos.length" class="todo-overview" @click="goStats">
+      <view class="overview-head">
+        <text class="overview-title">待办概览</text>
+        <text class="overview-link">查看统计 ›</text>
+      </view>
+      <view class="overview-main">
+        <text class="overview-percent">{{ overviewPct }}%</text>
+        <view class="overview-copy">
+          <text class="overview-line">已完成 {{ overview.done }} / {{ overview.total }} 条</text>
+          <text class="overview-sub">待完成 {{ overview.open }} 条<text v-if="overview.overdue"> · 已超期 {{ overview.overdue }} 条</text></text>
+        </view>
+      </view>
+      <view class="overview-track">
+        <view class="overview-fill" :style="{ width: overviewPct + '%' }"></view>
+      </view>
+    </view>
+
     <view class="list">
       <view v-for="t in items" :key="t.id" class="card" :class="{ 'card-done': t.status === 'done' }">
         <view class="row">
@@ -98,6 +115,7 @@ import { parseRich } from '../../common/agent/llm/rich.js';
 import { shortPlaceName } from '../../common/location/current.js';
 import { statusBarHeight, toast } from '../../common/ui.js';
 import * as native from '../../common/native/android.js';
+import { buildTodoStats } from '../../common/analytics/todo-stats.js';
 
 const WEEK = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
 
@@ -127,8 +145,14 @@ export default {
       items: [],
       mode: 'daily',
       segX: 0,
-      cfgReady: false
+      cfgReady: false,
+      overview: buildTodoStats([])
     };
+  },
+  computed: {
+    overviewPct() {
+      return this.overview && this.overview.total ? Math.round(this.overview.completionRate * 100) : 0;
+    }
   },
   onShow() {
     // 只初始化一次：从设置页返回时重新 init 会把在途的建议误判为中断
@@ -196,6 +220,7 @@ export default {
     },
     sync() {
       this.todos = store.state.todos.slice();
+      this.overview = buildTodoStats(this.todos);
       this.items = this.todos.map((t) => {
         const sug = t.suggestion;
         const showable = sug && (sug.state === 'ok' || sug.state === 'stale');
@@ -213,6 +238,9 @@ export default {
     },
     goSettings() {
       uni.navigateTo({ url: '/pages/todo/settings' });
+    },
+    goStats() {
+      uni.navigateTo({ url: '/pages/todo/stats' });
     },
     submit() {
       const text = this.draft.trim();
@@ -369,6 +397,77 @@ export default {
 .banner text {
   font-size: 22rpx;
   color: #b4522a;
+}
+
+.todo-overview {
+  margin-top: 18rpx;
+  padding: 22rpx 24rpx 22rpx;
+  background: #ffffff;
+  border: 1rpx solid #edeae4;
+  border-radius: 26rpx;
+  box-shadow: 0 2rpx 14rpx rgba(22, 24, 26, 0.025);
+}
+
+.overview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.overview-title {
+  font-size: 22rpx;
+  color: #8a8e92;
+  letter-spacing: 1rpx;
+}
+
+.overview-link {
+  font-size: 22rpx;
+  color: #157a52;
+}
+
+.overview-main {
+  display: flex;
+  align-items: flex-end;
+  margin-top: 12rpx;
+}
+
+.overview-percent {
+  font-size: 54rpx;
+  line-height: 1;
+  font-weight: 600;
+  color: #16181a;
+  margin-right: 18rpx;
+}
+
+.overview-copy {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 3rpx;
+}
+
+.overview-line {
+  font-size: 24rpx;
+  color: #16181a;
+}
+
+.overview-sub {
+  font-size: 21rpx;
+  color: #8a8e92;
+  margin-top: 5rpx;
+}
+
+.overview-track {
+  height: 10rpx;
+  margin-top: 16rpx;
+  border-radius: 5rpx;
+  background: #f1efea;
+  overflow: hidden;
+}
+
+.overview-fill {
+  height: 100%;
+  border-radius: 5rpx;
+  background: #157a52;
 }
 
 .composer {

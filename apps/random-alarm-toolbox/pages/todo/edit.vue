@@ -81,6 +81,22 @@
       </view>
 
       <view class="field">
+        <text class="label">分类</text>
+        <view class="chips">
+          <view
+            v-for="c in categoryList"
+            :key="c.id"
+            class="chip"
+            :class="{ 'chip-on': category === c.id }"
+            @click="category = c.id"
+          >
+            <text>{{ c.name }}</text>
+          </view>
+        </view>
+        <text class="hint">手动选择，用于待办统计；不选则归为“其他”</text>
+      </view>
+
+      <view class="field">
         <text class="label">补充说明（可空）</text>
         <textarea
           class="area"
@@ -206,6 +222,7 @@ import * as parseApi from '../../common/agent/parse/todo-parse-api.js';
 import * as geo from '../../common/location/current.js';
 import { statusBarHeight, toast } from '../../common/ui.js';
 import * as native from '../../common/native/android.js';
+import { TODO_CATEGORIES, normalizeCategory } from '../../common/analytics/todo-stats.js';
 
 const REMIND_LIST = [
   { id: 'notify', name: '通知' },
@@ -242,6 +259,8 @@ export default {
       commonPlaces: [],
       remind: 'notify',
       mode: 'daily',
+      category: 'other',
+      categoryList: TODO_CATEGORIES,
       today: '',
       remindList: REMIND_LIST,
       segX: 0,
@@ -293,6 +312,7 @@ export default {
     this.placeSource = this.place ? 'saved' : '';
     this.remind = t.remind || 'notify';
     this.mode = t.mode === 'compact' ? 'compact' : 'daily';
+    this.category = normalizeCategory(t.category);
     if (t.dueAt) {
       const dd = new Date(t.dueAt);
       this.dueDate = dd.getFullYear() + '-' + two(dd.getMonth() + 1) + '-' + two(dd.getDate());
@@ -501,7 +521,8 @@ export default {
         dueAt,
         place: String(draft.place || '').trim(),
         remind: this.remind,
-        mode: this.mode
+        mode: this.mode,
+        category: this.category
       });
       this.syncReminder(todo);
       if (dueAt && native.requestNotificationPermission) {
@@ -574,7 +595,8 @@ export default {
         dueAt,
         place: String(this.place || '').trim(),
         remind: this.remind,
-        mode: this.mode
+        mode: this.mode,
+        category: this.category
       };
 
       let todo;

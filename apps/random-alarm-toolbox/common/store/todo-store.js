@@ -4,6 +4,8 @@
  * 全部存在本机，不上传。建议与待办同一条记录，删待办即删建议。
  */
 
+import { normalizeCategory, createDemoTodos } from '../analytics/todo-stats.js';
+
 const TODO_KEY = 'mmbox_todos_v1';
 const CFG_KEY = 'mmbox_agent_cfg_v1';
 
@@ -46,8 +48,17 @@ export function init() {
   const cfg = read(CFG_KEY, null);
   state.config = Object.assign({}, DEFAULT_CONFIG, cfg || {});
   state.loaded = true;
-  // 上次退出时还在 pending 的，标记为失败，避免永远转圈
+  // 旧数据没有分类：补齐为“其他”，保证统计页和编辑页都不出现空分类。
   let dirty = false;
+  state.todos.forEach((t) => {
+    if (!t || typeof t !== 'object') return;
+    const cat = normalizeCategory(t.category);
+    if (t.category !== cat) {
+      t.category = cat;
+      dirty = true;
+    }
+  });
+  // 上次退出时还在 pending 的，标记为失败，避免永远转圈
   state.todos.forEach((t) => {
     if (t.suggestion && t.suggestion.state === 'pending') {
       t.suggestion = { state: 'failed', errorCode: 'INTERRUPTED', createdAt: Date.now() };
@@ -90,11 +101,14 @@ export function add(input, note) {
     place: String(it.place || '').trim(),
     remind: REMIND_MODES.indexOf(it.remind) >= 0 ? it.remind : 'notify',
     mode: it.mode === 'compact' ? 'compact' : 'daily',
+    category: normalizeCategory(it.category),
     createdAt: now,
     updatedAt: now,
+    completedAt: null,
     status: 'open',
     suggestion: null
   };
+  if (it.demo) todo.demo = true;
   state.todos.unshift(todo);
   write(TODO_KEY, state.todos);
   return todo;
@@ -103,6 +117,9 @@ export function add(input, note) {
 export function update(id, patch) {
   const todo = state.todos.find((t) => t.id === id);
   if (!todo) return null;
+  if (patch && Object.prototype.hasOwnProperty.call(patch, 'category')) {
+    patch = Object.assign({}, patch, { category: normalizeCategory(patch.category) });
+  }
   Object.assign(todo, patch, { updatedAt: Date.now() });
   write(TODO_KEY, state.todos);
   return todo;
@@ -120,9 +137,30 @@ export function toggleDone(id) {
   const todo = state.todos.find((t) => t.id === id);
   if (!todo) return;
   todo.status = todo.status === 'done' ? 'open' : 'done';
+  todo.completedAt = todo.status === 'done' ? Date.now() : null;
   todo.updatedAt = Date.now();
   write(TODO_KEY, state.todos);
   return todo;
+}
+
+/** 加入一组用于演示统计的示例待办；替换旧示例，不碰真实待办。 */
+export function addDemoTodos(now = Date.now()) {
+  const demo = createDemoTodos(now);
+  const others = state.todos.filter((t) => !t || !t.demo);
+  state.todos = others.concat(demo).sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
+  write(TODO_KEY, state.todos);
+  return demo.length;
+}
+
+export function removeDemoTodos() {
+  const before = state.todos.length;
+  state.todos = state.todos.filter((t) => !t || !t.demo);
+  if (state.todos.length !== before) write(TODO_KEY, state.todos);
+  return before - state.todos.length;
+}
+
+export function hasDemoTodos() {
+  return state.todos.some((t) => t && t.demo);
 }
 
 export function setSuggestion(id, suggestion) {

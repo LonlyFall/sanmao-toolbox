@@ -88,6 +88,13 @@
         "navigationStyle": "custom",
         "backgroundColor": "#F5F4F1"
       }
+    },
+    {
+      "path": "pages/todo/stats",
+      "style": {
+        "navigationStyle": "custom",
+        "backgroundColor": "#F5F4F1"
+      }
     }
   ],
   "globalStyle": {

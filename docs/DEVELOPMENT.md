@@ -1,7 +1,7 @@
 # 开发手册
 
 > 写给**接手的人或自动化代理**：照这一页就能构建、验证、发版，不依赖聊天记录。
-> 最后更新：2026-12-26，对应 Android App 1.2.3 / 契约基线 v1.8.2 / **harness v0.2（提示词 1.9.0）**。当前文档状态以根目录 `README.md`、`CHANGELOG.md` 与 `docs/HARNESS.md` 为准；本手册保留本机开发流程说明。
+> 最后更新：2026-12-27，对应 Android App 1.2.3 / 契约基线 v1.8.2 / **harness v0.2（提示词 1.9.0）**。当前文档状态以根目录 `README.md`、`CHANGELOG.md`、`docs/HARNESS.md` 与 `docs/reports/todo-visualization.md` 为准；本手册保留本机开发流程说明。
 
 ---
 
@@ -90,6 +90,7 @@ node test\kb.test.mjs             # 知识库 App 端联调 62 项（临时网�
 node test\date-resolver.test.mjs  # 日期归一 32 条 + 边界，期望 PASS 56
 node test\advice.test.mjs         # 结构化校验/降级/渲染（v0.1 兼容），期望 PASS 34
 node test\harness.test.mjs        # 模型侧 harness v0.2：证据/决策/校验/渲染/接线（65 项）
+node test\todo-stats.test.mjs     # 待办统计/分类/完成时间/示例数据（26 项）
 node test\todo-parse.test.mjs     # #14 解析客户端 36 项（假网关，不依赖模型）
 
 cd %MMBOX_HOME%

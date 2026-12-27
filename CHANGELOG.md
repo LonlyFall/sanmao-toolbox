@@ -14,6 +14,7 @@
 - 模型侧 harness v0.2（#18）：Evidence 归一（facts / gaps / required_unknowns）、`todo-advice-v0.2` 决策 schema（无 `advice_text`）、`validateDecision` 语义校验、`renderDecision` 确定性渲染；client 接入后无数据/无时段时不再让模型写结论
 - `common/agent/harness/`：`evidence.js`、`contract.js`、`validate.js`、`render.js`；设计与阈值见 `docs/HARNESS.md`
 - `test/harness.test.mjs` 65 项；真模型严格全量：`contract-gate` 20 条 × 3 轮、`date-gate` 32 条 × 3 轮全部通过，见 `docs/reports/contract-gate-harness-v0.2-r1-r3.md`、`docs/reports/date-gate-harness-v0.2-r1-r3.md`
+- 待办统计（App 前端）：新增 `pages/todo/stats.vue`（完成率环形图、完成状态条、人工分类完成率条形图）与列表页「待办概览」卡片；新增 `common/analytics/todo-stats.js` 纯函数；`todo-stats.test.mjs` 26 项；可载入 14 条示例数据，截图见 `packaging/verify/todo-stats.png`
 
 ### 变更
 
@@ -22,6 +23,7 @@
 - 验收标准严格化（`contract-gate.mjs` / `date-gate.mjs`）：异常、漏查、误调、参数非法、幻觉、空泛、格式、分类、时段改写、schema 失败、降级、日期改写、决策校验失败、缺口未披露任一 > 0 即失败；新增决策级检查（verdict/unknowns/evidence/fallback）与数据缺口披露检查
 - 决策调用 `temperature` 0.5 → **0**（贪心解码），保证结构化决策在严格门禁下可复现；严格口径首跑曾暴露 4 次偶发降级（unknown_mismatch / risk_unsupported / evidence_invalid ×2）
 - 从归档报告重建 `docs/reports/date-evalset-v0.1.1.jsonl`（32 条，当前 resolver 逐条核对 32/32 一致）；`date-gate.mjs` 适配 harness v0.2 决策检查
+- 待办新增人工 `category`（学习/工作/生活/出行/其他，旧数据迁移为“其他”）与 `completedAt`（勾选完成写入、取消清空）；编辑页提供分类 chips，统计仅从本机待办计算
 
 ### 修复
 
