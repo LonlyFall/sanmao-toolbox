@@ -6,6 +6,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.net.http.HttpTimeoutException;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -27,7 +29,6 @@ public class ParseService {
         if (SecurityUtil.charLen(text) > 500) throw new ApiException("INPUT_TOO_LONG", "一句话最多 500 字");
         LocalDate today = LocalDate.now(AppConfig.ZONE);
         List<String[]> lexicon = lexiconTerms(userId, requestLexicon);
-        List<Map<String, String>> kbHits = kbSnippets(userId, text);
 
         ObjectNode parse;
         try {
@@ -36,9 +37,7 @@ public class ParseService {
             parse = null;
         }
         if (parse == null) parse = parseByRules(text, today, lexicon);
-        if (parse != null && !"ok".equals(parse.path("location").path("status").asText())) {
-            enrichLocationFromKb(parse, text, kbHits);
-        }
+        stabilizeTime(parse, text, today);
         return wrapSchema(text, today, parse);
     }
 
@@ -69,96 +68,6 @@ public class ParseService {
         return out;
     }
 
-    /** 一句话建单时检索当前账号的知识库，把可能相关的片段交给模型作为地点/事项线索。 */
-    private List<Map<String, String>> kbSnippets(Long userId, String text) {
-        List<Map<String, String>> out = new ArrayList<>();
-        if (userId == null || text == null || text.isBlank()) return out;
-        try {
-            // 没有知识库文档时不触发 embedding 请求，避免无谓延迟
-            Map<String, Object> listed = App.kb().list(userId);
-            Object docsObj = listed.get("documents");
-            if (!(docsObj instanceof List<?> docs) || docs.isEmpty()) return out;
-            ObjectNode query = Json.obj();
-            query.put("query", text);
-            query.put("topK", 6);
-            Map<String, Object> r = App.kb().search(userId, query);
-            Object hitsObj = r.get("hits");
-            if (hitsObj instanceof List<?> hits) {
-                for (Object o : hits) {
-                    if (o instanceof Map<?, ?> h) {
-                        Map<String, String> m = new LinkedHashMap<>();
-                        m.put("title", h.get("title") == null ? "" : String.valueOf(h.get("title")));
-                        m.put("seq", h.get("seq") == null ? "0" : String.valueOf(h.get("seq")));
-                        m.put("text", h.get("text") == null ? "" : String.valueOf(h.get("text")));
-                        out.add(m);
-                    }
-                }
-            }
-        } catch (Exception e) {
-            // 知识库不可用不应影响一句话建单
-        }
-        return out;
-    }
-
-    /**
-     * 主解析没有地点时，用知识库向量检索片段做一次针对性的地点消歧。
-     * 只有模型明确给出依据（evidence）才填地点，否则保持 missing，避免臆造。
-     */
-    private void enrichLocationFromKb(ObjectNode parse, String text, List<Map<String, String>> kbHits) {
-        if (kbHits == null || kbHits.isEmpty()) return;
-        try {
-            SettingsService.Settings s = App.settings().get();
-            StringBuilder sys = new StringBuilder();
-            sys.append("你是地点消歧助手。用户的话是：“").append(text).append("”。\n");
-            sys.append("下面是用户知识库的向量检索片段（可能相关，仅供参考，不能编造不存在的内容）：\n");
-            int i = 1;
-            for (Map<String, String> h : kbHits) {
-                int seq = 0;
-                try { seq = Integer.parseInt(h.getOrDefault("seq", "0")); } catch (Exception ignore) {}
-                sys.append("[").append(i++).append("]《").append(h.getOrDefault("title", "")).append("》第")
-                        .append(seq + 1).append("段：").append(h.getOrDefault("text", "")).append("\n");
-            }
-            sys.append("请从片段中找出与用户需求相关的具体店名或地点，作为候选地点。可以结合常识判断品牌通常经营的品类；只要片段中出现相关店名或品牌即可作为候选。\n");
-            sys.append("只输出一个 JSON：{\"location\":{\"status\":\"ok|missing\",\"value\":\"候选店名或地点或 null\",\"hit\":片段编号数字或 null},\"reason\":\"简短原因\"}。\n");
-            sys.append("hit 是上面片段编号 [N] 中的数字（从 1 开始），不要自己写标题或段号；有合理候选就填 ok；完全没有相关店名或地点才填 missing。不要编造片段中不存在的店名。\n");
-
-            Map<String, Object> body = new LinkedHashMap<>();
-            body.put("model", s.modelName());
-            List<Map<String, Object>> messages = new ArrayList<>();
-            messages.add(Json.map("role", "system", "content", sys.toString()));
-            messages.add(Json.map("role", "user", "content", "请判断"));
-            body.put("messages", messages);
-            body.put("temperature", 0);
-            body.put("max_tokens", 300);
-            body.put("stream", false);
-            body.put("reasoning_effort", "none");
-            body.put("chat_template_kwargs", Json.map("enable_thinking", false));
-
-            HttpJson.Result res = HttpJson.post(s.modelBase() + "/v1/chat/completions", body, 20000);
-            if (res.status() < 200 || res.status() >= 300) return;
-            JsonNode root = Json.parse(res.body());
-            String content = root.path("choices").path(0).path("message").path("content").asText("");
-            JsonNode parsed = extractJson(content);
-            if (parsed == null || !parsed.isObject()) return;
-            JsonNode loc = parsed.path("location");
-            if (!"ok".equals(loc.path("status").asText())) return;
-            String value = loc.path("value").isTextual() ? loc.path("value").asText().trim() : "";
-            int hit = loc.path("hit").isNumber() ? loc.path("hit").asInt(-1) : -1;
-            if (value.isEmpty() || hit < 1 || hit > kbHits.size()) return;
-            Map<String, String> chosen = kbHits.get(hit - 1);
-            int seq = 0;
-            try { seq = Integer.parseInt(chosen.getOrDefault("seq", "0")); } catch (Exception ignore) {}
-            String evidence = "《" + chosen.getOrDefault("title", "") + "》第" + (seq + 1) + "段";
-            ObjectNode outLoc = parse.putObject("location");
-            outLoc.put("status", "ok");
-            outLoc.put("value", value);
-            outLoc.put("source", "unknown");
-            outLoc.put("evidence", evidence);
-        } catch (Exception e) {
-            // 知识库地点消歧是尽力而为，失败不影响主解析结果
-        }
-    }
-
     private ObjectNode parseByModel(String text, LocalDate today, List<String[]> lexicon) throws Exception {
         SettingsService.Settings s = App.settings().get();
         StringBuilder sys = new StringBuilder();
@@ -169,14 +78,14 @@ public class ParseService {
                 .append("\"location\":{\"status\":\"ok|missing|ambiguous|unrecognized\",\"value\":\"地点或 null\",\"source\":\"user_text|lexicon|unknown 或 null\",\"evidence\":\"依据或 null\"},")
                 .append("\"overall_action\":\"create|clarify|reject\",\"confidence\":0到1的数字}\n")
                 .append("规则：item 尽量取用户原话里的核心事项（保留原始说法）；date 只在能确定日期时填写，time_start 只在能确定具体钟点时填写（HH:mm）；")
-                .append("只有日期没有钟点也可以 date+time_start=null；地点只填确实说出的地点；")
-                .append("没听清用 reject；日期/时段有歧义用 clarify 并给 clarification_question。\n")
-                .append("时间规则（严格按此）：\n")
+                .append("地点只填确实说出的地点；没听清用 reject；不要因为时间是模糊时段就反复追问。\n")
+                .append("时间规则（尽量直接给出可用于提醒的时间）：\n")
                 .append("- 有明确钟点（如明天上午9点、下午3点半）：time.status=ok，time_start 用 24 小时制 HH:mm，date 按原话换算。\n")
-                .append("- 只有模糊时段（凌晨/清晨/早上/上午/中午/午后/下午/傍晚/晚上/夜里/夜晚/晚间，或只说今晚/明晚/明早）而没有具体钟点：time.status=ambiguous，time_start/time_end=null，date 仍要按原话填；overall_action=clarify，time.need_clarification=true，time.clarification_question 追问具体几点（例如“具体几点？”。\n")
-                .append("- 只有日期、没有时段和钟点（如明天去银行）：time.status=ok，date 填换算后的日期，time_start/time_end=null。\n")
+                .append("- 只有模糊时段而没有具体钟点：time.status=ok，按默认时间填 time_start：凌晨=05:00；清晨/早上/早晨/明早/今早=08:00；上午=09:00；中午=12:00；午后/下午=14:00；傍晚=18:00；晚上/今晚/明晚/夜里/夜晚/晚间=20:00；date 按原话填，overall_action=create，expression 保留原话（如“明天中午”）。\n")
+                .append("- 只有日期、没有时段和钟点（如明天去银行）：time.status=ok，date 填换算后的日期，time_start 默认 09:00，time_end=null。\n")
                 .append("- 完全没说时间：time.status=missing，expression/date/time_start/time_end 都为 null，is_relative=false。\n")
-                .append("- 没说日期但说了具体钟点（如9点去开会）：date=null，time.status=ambiguous，need_clarification=true，追问具体哪一天，overall_action=clarify。\n");
+                .append("- 没说日期但说了钟点或时段（如9点去开会、中午吃饭）：date 默认取最近的未来时间（今天该时刻已过就取明天），time.status=ok，overall_action=create。\n")
+                .append("- 只有“周末”等无法确定具体哪一天的表达才允许 clarify；不要对中午/上午/下午/晚上等常见时段追问具体几点。\n");
         if (!lexicon.isEmpty()) {
             sys.append("可用地点词典（词条=含义）：");
             int n = 0;
@@ -478,6 +387,83 @@ public class ParseService {
             case '九' -> 9;
             default -> -1;
         };
+    }
+
+    /** 模糊时段的默认提醒时间；不写具体钟点时直接采用，避免反复追问。 */
+    private String defaultTimeForPeriod(String s) {
+        if (s == null || s.isBlank()) return null;
+        Matcher m = Pattern.compile("(凌晨|清晨|早上|早晨|上午|中午|午后|下午|傍晚|晚上|夜里|夜晚|晚间|明早|今早|明晚|今晚)").matcher(s);
+        if (!m.find()) return null;
+        return switch (m.group(1)) {
+            case "凌晨" -> "05:00";
+            case "清晨", "早上", "早晨", "明早", "今早" -> "08:00";
+            case "上午" -> "09:00";
+            case "中午" -> "12:00";
+            case "午后", "下午" -> "14:00";
+            case "傍晚" -> "18:00";
+            default -> "20:00";
+        };
+    }
+
+    /**
+     * 稳定性兜底：把模糊时段转成默认时间、日期缺失时取最近的未来日期、只有日期时默认 09:00；
+     * 事项已识别且不是 reject 时，把仅因时间模糊产生的 clarify 改为 create，避免反复追问。
+     */
+    private void stabilizeTime(ObjectNode parse, String originalText, LocalDate today) {
+        if (parse == null) return;
+        String action = parse.path("overall_action").asText("");
+        if ("reject".equals(action)) return;
+        ObjectNode time = parse.get("time") instanceof ObjectNode t ? t : parse.putObject("time");
+        String expr = time.path("expression").isTextual() ? time.path("expression").asText() : "";
+        String dateText = time.path("date").isTextual() ? time.path("date").asText() : "";
+        String timeStart = time.path("time_start").isTextual() ? time.path("time_start").asText() : "";
+        if (timeStart.matches("\\d:\\d{2}")) timeStart = "0" + timeStart;
+        String period = defaultTimeForPeriod(expr);
+        if (period == null) period = defaultTimeForPeriod(originalText);
+        boolean hadTime = !timeStart.isBlank();
+        if (!hadTime && period != null) {
+            timeStart = period;
+            hadTime = true;
+        }
+        LocalDate date = null;
+        if (dateText.matches("\\d{4}-\\d{2}-\\d{2}")) {
+            try { date = LocalDate.parse(dateText); } catch (Exception ignore) {}
+        }
+        if (date == null && hadTime) {
+            LocalDate candidate = today;
+            try {
+                LocalTime t = LocalTime.parse(timeStart);
+                if (!LocalDateTime.of(candidate, t).isAfter(LocalDateTime.now(AppConfig.ZONE))) candidate = today.plusDays(1);
+            } catch (Exception ignore) {
+                candidate = today;
+            }
+            date = candidate;
+            time.put("date", date.toString());
+        }
+        if (date != null && !hadTime) {
+            timeStart = "09:00";
+            hadTime = true;
+        }
+        if (hadTime && date != null) {
+            try {
+                LocalDateTime dt = LocalDateTime.of(date, LocalTime.parse(timeStart));
+                if (date.equals(today) && !dt.isAfter(LocalDateTime.now(AppConfig.ZONE))) {
+                    time.put("date", today.plusDays(1).toString());
+                }
+            } catch (Exception ignore) {}
+        }
+        if (hadTime) {
+            time.put("status", "ok");
+            time.put("time_start", timeStart);
+            time.put("need_clarification", false);
+            time.putNull("clarification_question");
+            if (expr == null || expr.isBlank()) time.put("expression", originalText.trim());
+            String itemStatus = parse.path("item").path("status").asText("");
+            String locStatus = parse.path("location").path("status").asText("");
+            boolean itemOk = "ok".equals(itemStatus) || "ambiguous".equals(itemStatus);
+            boolean locOk = !"ambiguous".equals(locStatus) && !"unrecognized".equals(locStatus);
+            if ("clarify".equals(action) && itemOk && locOk) parse.put("overall_action", "create");
+        }
     }
 
     private ObjectNode wrapSchema(String text, LocalDate today, ObjectNode parse) {

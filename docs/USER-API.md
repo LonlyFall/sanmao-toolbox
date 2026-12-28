@@ -115,9 +115,9 @@ app_settings   key, value, updated_at
 
 - PC Web：`POST /api/parse`，body `{inputText}`，登录后调用；返回 `{ok:true, data: <todo-parse-v0.1>}`。
 - 移动兼容：`POST /v1/todo/parse`，body `{input_text, lexicon?, ...}`，响应是 `todo-parse-v0.1` 顶层对象：
-- 时间语义：只有模糊时段（如“明天中午”）而没有具体钟点时，返回 `time.status="ambiguous"`、`date` 保留、`time_start=null`、`overall_action="clarify"` 并追问“具体几点？”，不会把“中午”直接当成 12:00 或丢掉日期；只有日期没有时段（如“明天去银行”）才是 `time.status="ok"`、`time_start=null`。
-- 知识库参与：解析前会检索当前账号知识库（向量/关键词）；主解析地点缺失时，再做一次知识库地点消歧，只有检索片段中出现相关候选店名/地点才填入 `location.value`，此时 `location.source="unknown"`，`location.evidence` 为程序回填的 `《标题》第N段`。知识库没有候选时保持 `location.status="missing"`，不编造；用户原话或词典中的地点优先。
-- 建议引用：`AdviceService` 生成建议后，会用待办标题 + 地点检索当前账号知识库；地点出现在片段中时追加“**知识库推荐**：推荐去最近的「XX」。（来源：《标题》第N段）”。
+- 时间语义（稳定版，直接可用于提醒，不反复追问）：只有模糊时段时自动取默认时间并 `overall_action="create"`：凌晨=05:00；清晨/早上/早晨/明早/今早=08:00；上午=09:00；中午=12:00；午后/下午=14:00；傍晚=18:00；晚上/今晚/明晚/夜里/夜晚/晚间=20:00。`expression` 保留原话，`date` 按原话换算。
+- 只有日期没有时段（如“明天去银行”）默认 `time_start="09:00"`；只有钟点没有日期（如“9点去开会”）取最近的未来日期（今天已过则明天）；只有“周末”等无法确定具体哪一天的表达才返回 `clarify`。
+- **知识库不参与待办**：`/api/parse` 和 `/api/todos/{id}/advice` 不读取知识库，也不会返回/追加“知识库推荐”内容；向量检索只用于知识库页面（`/api/kb/*`）独立检索。
 
 ```json
 {
@@ -135,7 +135,7 @@ app_settings   key, value, updated_at
 }
 ```
 
-模型调用失败或输出不合法时自动退化为规则解析；规则解析同样遵循“模糊时段先追问”的语义，并且不会把“吃米线”这类动作短语误当地点。契约副本见 `tools/schemas/todo-parse-v0.1.json`，Agent 侧使用说明见 `apps/random-alarm-toolbox`。
+模型调用失败或输出不合法时自动退化为规则解析；Java 端 `stabilizeTime` 会统一兜底默认时间与最近未来日期，并且不会把“吃米线”这类动作短语误当地点。契约副本见 `tools/schemas/todo-parse-v0.1.json`，Agent 侧使用说明见 `apps/random-alarm-toolbox`。
 
 ### 设置与自检
 
