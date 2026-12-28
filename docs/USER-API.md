@@ -115,6 +115,9 @@ app_settings   key, value, updated_at
 
 - PC Web：`POST /api/parse`，body `{inputText}`，登录后调用；返回 `{ok:true, data: <todo-parse-v0.1>}`。
 - 移动兼容：`POST /v1/todo/parse`，body `{input_text, lexicon?, ...}`，响应是 `todo-parse-v0.1` 顶层对象：
+- 时间语义：只有模糊时段（如“明天中午”）而没有具体钟点时，返回 `time.status="ambiguous"`、`date` 保留、`time_start=null`、`overall_action="clarify"` 并追问“具体几点？”，不会把“中午”直接当成 12:00 或丢掉日期；只有日期没有时段（如“明天去银行”）才是 `time.status="ok"`、`time_start=null`。
+- 知识库参与：解析前会检索当前账号知识库（向量/关键词）；主解析地点缺失时，再做一次知识库地点消歧，只有检索片段中出现相关候选店名/地点才填入 `location.value`，此时 `location.source="unknown"`，`location.evidence` 为程序回填的 `《标题》第N段`。知识库没有候选时保持 `location.status="missing"`，不编造；用户原话或词典中的地点优先。
+- 建议引用：`AdviceService` 生成建议后，会用待办标题 + 地点检索当前账号知识库；地点出现在片段中时追加“**知识库推荐**：推荐去最近的「XX」。（来源：《标题》第N段）”。
 
 ```json
 {
@@ -127,13 +130,12 @@ app_settings   key, value, updated_at
     "confidence": 0.95,
     "item": {"status": "ok", "value": "去图书馆还书"},
     "time": {"status": "ok", "expression": "明天上午9点", "date": "2026-12-29", "time_start": "09:00", "time_end": null, "is_relative": true, "need_clarification": false, "clarification_question": null},
-    "location": {"status": "ok", "value": "图书馆", "source": "user_text"}
+    "location": {"status": "ok", "value": "图书馆", "source": "user_text", "evidence": "去图书馆"}
   }
 }
 ```
 
-模型调用失败或输出不合法时自动退化为规则解析；契约副本见
-`tools/schemas/todo-parse-v0.1.json`，Agent 侧使用说明见 `apps/random-alarm-toolbox`。
+模型调用失败或输出不合法时自动退化为规则解析；规则解析同样遵循“模糊时段先追问”的语义，并且不会把“吃米线”这类动作短语误当地点。契约副本见 `tools/schemas/todo-parse-v0.1.json`，Agent 侧使用说明见 `apps/random-alarm-toolbox`。
 
 ### 设置与自检
 

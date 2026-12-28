@@ -19,6 +19,10 @@
 - 验证：Java HTTP 联调全通过；Puppeteer 真浏览器 E2E 全通过（0 控制台错误 / 0 异常 HTTP 响应）；移动端经 7801 转发的登录/词典/知识库/解析/天气/附近场所兼容测试全通过
 - 知识库向量检索补齐：上传按 32 段/批调用 `/v1/embeddings`，Float32 小端 BLOB 存 `kb_chunk.embedding`，检索用余弦相似度（`mode:"vector"`）；向量模型不可用/片段无向量时按片段回退关键词；知识库列表返回 `embed` 标记；支持 768 维本地 `text-embedding-nomic-embed-text-v1.5`
 - 修复长段落切片末尾反复产生递减碎片的问题（现在到达段落末尾立即停止）；设置页与 `app_settings` 新增 `embedBase`/`embedModel`，环境变量 `MMBOX_EMBED_BASE`/`MMBOX_EMBED_MODEL`（兼容旧 `EMBED_BASE`/`EMBED_MODEL`）；WAR 不再打包 `README.md`
+- 修复一句话解析在模型返回“无地点”时因 `location.source=null` 触发 NPE、静默回退规则解析并把“去吃米线”误当地点的问题；地点不再误填“吃米线”
+- 一句话解析补齐契约语义：只有模糊时段（如“明天中午”）时 `time.status=ambiguous`、保留已识别日期、`overall_action=clarify` 并追问“具体几点？”；规则兜底同步修复，且不再把动作短语当地点
+- 一句话解析接入当前账号知识库向量检索：地点缺失时做知识库地点消歧，模型只从检索片段中找候选并返回片段编号，由程序回填真实 `evidence`（`《标题》第N段`）；无候选保持 `missing`，不编造
+- 智能建议接入知识库：待办地点出现在当前账号知识库检索片段中时，建议末尾追加“**知识库推荐**：推荐去最近的「XX」。（来源：《标题》第N段）”
 
 ### 新增
 

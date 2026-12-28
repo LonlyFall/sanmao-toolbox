@@ -128,7 +128,7 @@ $env:MMBOX_GATEWAY_BASE = "http://127.0.0.1:7801"
 | 智能建议 | `POST /api/todos/{id}/advice` | 模型 + 天气工具生成建议，写回该待办 |
 | 示例数据 | `POST/DELETE /api/todos/demo` | 添加 / 清除 14 条演示待办 |
 | 统计 | `GET /api/stats` | 完成率、超期、分类完成情况（按账号） |
-| 一句话建单 | `POST /api/parse`（body `{inputText}`）、`POST /v1/todo/parse`（移动兼容，`{input_text, lexicon?}`） | 返回 `todo-parse-v0.1` 结构；`/api/parse` 还包一层 `data` |
+| 一句话建单 | `POST /api/parse`（body `{inputText}`）、`POST /v1/todo/parse`（移动兼容，`{input_text, lexicon?}`） | 返回 `todo-parse-v0.1` 结构；`/api/parse` 还包一层 `data`。模糊时段会追问具体时间；地点缺失时用知识库向量检索做候选消歧 |
 | 设置与自检 | `GET/PUT /api/settings`、`POST /api/self-check` | 后端连接设置（含 `embedBase`/`embedModel`）、模型/网关连通性检查 |
 | 工具代理 | `POST /tools/get_weather`、`GET /api/location/nearby` | 代理到 Node 工具网关；附近场所需要登录 |
 | 健康检查 | `GET /health`、`GET /api/health` | 返回角色、context、数据库路径、日期 |
@@ -147,6 +147,17 @@ $env:MMBOX_GATEWAY_BASE = "http://127.0.0.1:7801"
 - 列表接口的 `embed` 字段表示当前是否启用向量模型；可在 PC Web「连接与账号」配置向量模型地址/模型名，
   或使用上表环境变量作为初始默认值。当前本机模型维度为 768（每条 BLOB 3072 字节）。
 
+### 一句话解析如何使用知识库与词典
+
+- 主解析（`ParseService`）按原话提取事项、日期/时间、地点；地点词典 `lexicon` 始终参与理解。
+- 解析前会对当前账号的知识库执行一次向量检索（`KbService.search`，无文档时跳过）；主解析缺少地点时，
+  再调用一次“知识库地点消歧”模型：只从检索片段中找候选店名/地点，必须返回片段编号，由程序回填真实
+  `evidence`（`《标题》第N段`）。知识库没有相关候选时保持 `location.status="missing"`，不臆造。
+- 只有模糊时段的句子（如“明天中午”）按旧契约返回 `time.status="ambiguous"`、保留已识别日期、
+  `overall_action="clarify"` 并追问“具体几点？”，PC Web 会打开表单预填已识别内容；不会再把“吃米线”这类动作短语误当地点。
+- 生成智能建议后，如果待办地点出现在该账号知识库的检索片段中，建议末尾追加
+  “**知识库推荐**：推荐去最近的「XX」。（来源：《标题》第N段）”；只做确定性匹配，不额外编造门店。
+
 ## 移动 App 兼容
 
 未改动的移动 App 仍把「工具网关地址」指向 `http://<电脑>:7801`。新工具网关会自动把
@@ -163,4 +174,6 @@ $env:MMBOX_GATEWAY_BASE = "http://127.0.0.1:7801"
   跨用户隔离、7801 代理向量检索、数据库 BLOB 长度 3072 字节（768 维）。
 - Puppeteer 真实浏览器 E2E（PC Web）：加载、设置保存与自检、登录、待办新建/建议/换一条/完成/删除、一句话建单、
   统计、刷新持久化、词典 CRUD、知识库上传/检索/删除、退出登录；控制台错误 0、异常 HTTP 响应 0。
+- 一句话解析专项：`明天中午我要去吃米线` 在无知识库时返回事项「吃米线」+ 追问时间 + 地点缺失（不再误填“吃米线”）；
+  上传含“蒙自源米线店”的知识库后地点填 `蒙自源` 并带准确 `evidence`；显式时间/地点仍正常 create。
 - 移动端兼容测试：经 7801 网关代理完成登录、/api/me、词典、知识库、解析、天气、附近场所鉴权。

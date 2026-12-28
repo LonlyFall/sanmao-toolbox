@@ -139,7 +139,8 @@ public class AdviceService {
 
         if ("outdoor".equals(planMode) && ev.verdictMustBeUnknown) {
             ObjectNode decision = fallbackDecision(ev);
-            String content = renderDecision(ev, decision, title, resolved, mode, periodInfo);
+            String content = appendKbRecommendation(renderDecision(ev, decision, title, resolved, mode, periodInfo),
+                    userId, title, note, place);
             trace.put("action", "advice_unknown");
             trace.put("rounds", 0);
             trace.put("verdict", "unknown");
@@ -194,9 +195,46 @@ public class AdviceService {
         trace.put("evidenceIds", decision.path("evidence_ids"));
         trace.put("dataStatus", ev.dataStatus);
         trace.put("latencyMs", System.currentTimeMillis() - started);
-        String content = renderDecision(ev, decision, title, resolved, mode, periodInfo);
+        String content = appendKbRecommendation(renderDecision(ev, decision, title, resolved, mode, periodInfo),
+                userId, title, note, place);
         todoService.saveSuggestion(userId, todoId, "ok", content, null, trace, System.currentTimeMillis());
         return todoService.find(userId, todoId);
+    }
+
+    /**
+     * 待办地点与当前账号知识库匹配时，追加“推荐去最近的 xx 店”的建议。
+     * 只做确定性匹配（检索片段里必须出现该地点名），不额外调用模型、不编造门店。
+     */
+    private String appendKbRecommendation(String content, long userId, String title, String note, String place) {
+        if (place == null || place.isBlank()) return content;
+        try {
+            Map<String, Object> listed = App.kb().list(userId);
+            Object docsObj = listed.get("documents");
+            if (!(docsObj instanceof List<?> docs) || docs.isEmpty()) return content;
+            ObjectNode q = Json.obj();
+            String query = (title == null ? "" : title) + " " + (note == null ? "" : note) + " " + place;
+            q.put("query", query.trim());
+            q.put("topK", 6);
+            Map<String, Object> r = App.kb().search(userId, q);
+            Object hitsObj = r.get("hits");
+            if (hitsObj instanceof List<?> hits) {
+                String target = place.trim();
+                for (Object o : hits) {
+                    if (o instanceof Map<?, ?> h) {
+                        String chunk = h.get("text") == null ? "" : String.valueOf(h.get("text"));
+                        if (chunk.contains(target)) {
+                            String docTitle = h.get("title") == null ? "" : String.valueOf(h.get("title"));
+                            int seq = 0;
+                            try { seq = Integer.parseInt(String.valueOf(h.get("seq"))); } catch (Exception ignore) {}
+                            return content + "\n\n**知识库推荐**：推荐去最近的「" + target + "」。（来源：《" + docTitle + "》第" + (seq + 1) + "段）";
+                        }
+                    }
+                }
+            }
+        } catch (Exception e) {
+            // 知识库推荐是加分项，失败不影响已生成的建议
+        }
+        return content;
     }
 
     /* ---------------- 日期 / 时段 ---------------- */
