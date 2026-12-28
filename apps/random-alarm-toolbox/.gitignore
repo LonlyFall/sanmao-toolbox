@@ -15,4 +15,8 @@ packaging/h5/src/components/
 packaging/h5/src/common/
 packaging/android/.gradle/
 packaging/android/app/build/
+packaging/android/build/
+packaging/android/gradle/
+packaging/android/gradlew
+packaging/android/gradlew.bat
 packaging/android/local.properties

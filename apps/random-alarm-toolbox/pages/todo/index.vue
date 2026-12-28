@@ -220,15 +220,15 @@ export default {
     },
     sync() {
       this.todos = store.state.todos.slice();
-      this.overview = buildTodoStats(this.todos);
-      this.items = this.todos.map((t) => {
+      this.overview = buildTodoStats(this.todos);//统计用函数，可视化输出工具
+      this.items = this.todos.map((t) => {//返回新数组、对应、长度顺序不变，无需匹配排序。留有数据接口
         const sug = t.suggestion;
         const showable = sug && (sug.state === 'ok' || sug.state === 'stale');
         return Object.assign({}, t, { blocks: showable ? parseRich(sug.content) : [] });
       });
       this.cfgReady = store.isConfigured();
       // 桌面小组件读不到 localStorage，摘要要推给原生
-      const open = this.todos.filter((t) => t.status === 'open');
+      const open = this.todos.filter((t) => t.status === 'open');//列出未完成内容
       if (native.syncWidget) {
         native.syncWidget({ count: open.length, first: open.length ? open[0].title : '' });
       }
