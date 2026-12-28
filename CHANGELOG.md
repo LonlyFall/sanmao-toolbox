@@ -11,6 +11,7 @@
 
 ### 新增
 
+- 电脑端 Web 版（`apps/pc-toolbox`）：复用现有 store / api / harness / 统计 / 解析模块，提供桌面布局的待办与建议、一句话建单、统计、账号、地点词典、知识库、连接设置与连通性自检；`node tools/serve-pc-web.mjs` 启动
 - 模型侧 harness v0.2（#18）：Evidence 归一（facts / gaps / required_unknowns）、`todo-advice-v0.2` 决策 schema（无 `advice_text`）、`validateDecision` 语义校验、`renderDecision` 确定性渲染；client 接入后无数据/无时段时不再让模型写结论
 - `common/agent/harness/`：`evidence.js`、`contract.js`、`validate.js`、`render.js`；设计与阈值见 `docs/HARNESS.md`
 - `test/harness.test.mjs` 65 项；真模型严格全量：`contract-gate` 20 条 × 3 轮、`date-gate` 32 条 × 3 轮全部通过，见 `docs/reports/contract-gate-harness-v0.2-r1-r3.md`、`docs/reports/date-gate-harness-v0.2-r1-r3.md`

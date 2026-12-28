@@ -92,6 +92,16 @@ Windows 可直接运行：
 tools\start-services.bat
 ```
 
+### 电脑端 Web 版
+
+在电脑浏览器里使用与手机 App 相同的智能待办功能（待办、建议、统计、账号、词典、知识库）：
+
+```powershell
+node tools/serve-pc-web.mjs
+```
+
+打开 `http://127.0.0.1:5174/apps/pc-toolbox/`。连接设置中模型地址填 `http://127.0.0.1:1235`，工具网关填 `http://127.0.0.1:7801`。详见 [apps/pc-toolbox/README.md](apps/pc-toolbox/README.md)。
+
 ## 验收与测试
 
 运行模型契约验收：
