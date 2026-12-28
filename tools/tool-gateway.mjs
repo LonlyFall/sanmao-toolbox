@@ -541,9 +541,17 @@ function readBody(req) {
   });
 }
 
+const CORS_HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, Accept, Origin, X-Requested-With',
+  'Access-Control-Max-Age': '86400'
+};
+
 function send(res, status, obj) {
   const body = JSON.stringify(obj);
   res.writeHead(status, {
+    ...CORS_HEADERS,
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': Buffer.byteLength(body)
   });
@@ -870,6 +878,13 @@ async function handleTodoParse(req, res) {
 
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
+
+  // Browser H5 preview (cross-origin) sends a preflight before authenticated JSON calls.
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204, CORS_HEADERS);
+    res.end();
+    return;
+  }
 
   if (req.method === 'GET' && url.pathname === '/health') {
     return send(res, 200, {
