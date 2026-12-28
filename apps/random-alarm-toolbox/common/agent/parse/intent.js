@@ -47,7 +47,7 @@ const HOURLY_RE = new RegExp(
   ].join('|')
 );
 
-const OUT_OF_RANGE_RE = /下周|下星期|下个?月|明年|年底|大后天|三天后/;
+const OUT_OF_RANGE_RE = /下周|下星期|下个?月|明年|年底/;
 
 function addDays(iso, n) {
   const d = new Date(iso + 'T12:00:00Z');
@@ -66,7 +66,7 @@ function safeToday(today) {
 }
 
 function rangeCheck(date, today, source) {
-  const latest = addDays(today, 2);
+  const latest = addDays(today, 6);
   if (date < today || date > latest) {
     return { date: '', source: 'out_of_range', missing: ['date_out_of_range'] };
   }
@@ -86,6 +86,7 @@ function resolveDate(text, today) {
     return rangeCheck(iso, today, 'explicit');
   }
 
+  if (/大后天|三天后/.test(s)) return rangeCheck(addDays(today, 3), today, 'explicit');
   if (/后天/.test(s)) return rangeCheck(addDays(today, 2), today, 'explicit');
   if (/明天|明早|明晚|明日/.test(s)) return rangeCheck(addDays(today, 1), today, 'explicit');
   if (/今天|今晚|今日/.test(s)) return rangeCheck(today, today, 'explicit');

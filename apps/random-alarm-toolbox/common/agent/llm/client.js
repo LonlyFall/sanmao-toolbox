@@ -235,7 +235,7 @@ export function createAgent(options) {
     // 日期歧义（周末/过两天）：先查可查的候选日天气，再给澄清问句
     if (resolution.ambiguous) {
       const payloads = [];
-      const latest = addDays(today, 2);
+      const latest = addDays(today, 6);
       for (const d of resolution.candidates || []) {
         if (d >= today && d <= latest) {
           const { payload } = await prefetch(plan, d, plan.mode === 'outdoor' ? plan.need : 'daily', trace);
@@ -261,7 +261,7 @@ export function createAgent(options) {
     let prefetched = null;
 
     const date = resolution.resolved_date;
-    const latest = addDays(today, 2);
+    const latest = addDays(today, 6);
     if (date && date >= today && date <= latest) {
       prefetched = await prefetch(plan, date, plan.mode === 'outdoor' ? plan.need : 'daily', trace);
       if (prefetched.payload && prefetched.payload.ok) payloads.push(prefetched.payload);
@@ -326,7 +326,7 @@ export function createAgent(options) {
     } else if (toolError) {
       notes.push('系统尝试查询天气但失败了；只能按 Evidence 输出决策，正文会如实说明天气暂不可查。');
     } else {
-      notes.push('待办日期超出可查的三天范围；只能按 Evidence 输出决策，正文会如实说明天气暂不可查。');
+      notes.push('待办日期超出可查的七天范围；只能按 Evidence 输出决策，正文会如实说明天气暂不可查。');
     }
 
     const evidenceText = buildEvidencePrompt(evidence);

@@ -176,7 +176,7 @@ function formatProblems(text) {
 
 /**
  * 正文里出现的明确日期必须等于权威日期；contextDates 用于允许
- * “只能查到今天起三天”这类范围说明（如 2026-12-16）。
+ * “只能查到今天起七天”这类范围说明（如 2027-01-04）。
  */
 export function wrongDatesIn(text, resolvedDate, contextDates = []) {
   const s = String(text || '');

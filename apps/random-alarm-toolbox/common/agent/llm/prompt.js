@@ -19,8 +19,8 @@ export const PROMPT_VERSION = '1.10.0';
 
 const WEEK_SHORT = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 
-/** 把"今天起三天"写成对照表，省得模型自己做星期算术 */
-export function buildDateTable(today, days = 3) {
+/** 把"今天起七天"写成对照表，省得模型自己做星期算术 */
+export function buildDateTable(today, days = 7) {
   const list = [];
   for (let i = 0; i < days; i += 1) {
     const d = new Date(today + 'T12:00:00Z');

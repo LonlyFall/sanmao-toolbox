@@ -147,7 +147,7 @@ function validate(input) {
     return fail('BAD_REQUEST', 'date 必须是 YYYY-MM-DD');
   }
   const today = todayShanghai();
-  const latest = addDays(today, 2);
+  const latest = addDays(today, 6);
   if (date < today || date > latest) {
     return fail('DATE_OUT_OF_RANGE', `只能查 ${today} 到 ${latest}`);
   }
@@ -275,7 +275,7 @@ async function qweatherLocation(city) {
   }
 }
 
-/** 和风：3d 取当天概况，24h 取逐小时与降水概率 */
+/** 和风：7d 取当天概况，24h 取逐小时与降水概率 */
 async function fromQWeather(city, date, need, today) {
   const id = await qweatherLocation(city);
   if (!id) return fail('CITY_NOT_FOUND', '未找到城市“' + city + '”');
@@ -284,7 +284,7 @@ async function fromQWeather(city, date, need, today) {
   const base = 'https://' + host + '/v7/weather/';
   const q = '?location=' + id + '&key=' + encodeURIComponent(QWEATHER_KEY);
 
-  const dailyRes = await fetchJSON(base + '3d' + q);
+  const dailyRes = await fetchJSON(base + '7d' + q);
   if (String(dailyRes.code) !== '200') {
     return fail('UPSTREAM_ERROR', '和风返回 ' + dailyRes.code);
   }
@@ -405,7 +405,7 @@ async function fromOpenMeteo(city, date, need, today) {
   const url =
     'https://api.open-meteo.com/v1/forecast?latitude=' + loc.lat +
     '&longitude=' + loc.lon +
-    '&timezone=Asia%2FShanghai&forecast_days=3' +
+    '&timezone=Asia%2FShanghai&forecast_days=7' +
     '&current=temperature_2m,relative_humidity_2m,weather_code' +
     '&daily=weather_code,temperature_2m_max,temperature_2m_min,wind_speed_10m_max,wind_direction_10m_dominant' +
     '&hourly=temperature_2m,relative_humidity_2m,precipitation_probability,weather_code';
@@ -413,7 +413,7 @@ async function fromOpenMeteo(city, date, need, today) {
   const data = await fetchJSON(url);
   const daily = data.daily || {};
   const idx = (daily.time || []).indexOf(date);
-  if (idx < 0) return fail('DATE_OUT_OF_RANGE', '只能查今天起三天');
+  if (idx < 0) return fail('DATE_OUT_OF_RANGE', '只能查今天起七天');
 
   const hours = [];
   const times = (data.hourly && data.hourly.time) || [];
@@ -474,17 +474,25 @@ async function build(city, date, need, today) {
     return ok(withTimeSlots({ ...fx, provider: 'fixture' }));
   }
 
-  // 和风 > Open-Meteo > 高德；可用 WEATHER_PROVIDER 强制指定
+  // 和风 > Open-Meteo > 高德；可用 WEATHER_PROVIDER 强制指定。
+  // 和风的 24h 逐小时只覆盖未来 24 小时，超出时改用 Open-Meteo 的 7 天逐小时预报。
+  let qweatherPartial = null;
   if (PROVIDER === 'auto' || PROVIDER === 'qweather') {
     if (QWEATHER_KEY) {
       const r = await fromQWeather(city, date, need, today);
-      if (r.ok || PROVIDER === 'qweather') return r;
+      if (PROVIDER === 'qweather') return r;
+      if (r.ok) {
+        const lacksHourly = need === 'hourly' && (!Array.isArray(r.hourly) || r.hourly.length === 0);
+        if (!lacksHourly) return r;
+        qweatherPartial = r;
+      }
     }
   }
   if (PROVIDER === 'auto' || PROVIDER === 'openmeteo') {
     if (OPEN_METEO_ON) {
       try {
-        return await fromOpenMeteo(city, date, need, today);
+        const r = await fromOpenMeteo(city, date, need, today);
+        if (r.ok || !qweatherPartial) return r;
       } catch (e) {
         if (PROVIDER === 'openmeteo') {
           const timeout = e.name === 'AbortError';
@@ -493,6 +501,7 @@ async function build(city, date, need, today) {
       }
     }
   }
+  if (qweatherPartial) return qweatherPartial;
   if (PROVIDER === 'amap' && !AMAP_KEY) {
     return fail('UPSTREAM_ERROR', '未配置 AMAP_KEY');
   }

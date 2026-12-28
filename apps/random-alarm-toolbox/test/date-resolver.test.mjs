@@ -104,7 +104,8 @@ check('候选日是周六周日', weekdayCn(weekend.candidates[0]) === '周六' 
 
 // 日期表
 const table = dateTable(TODAY);
-check('日期表含三天', table.indexOf('2026-12-14 周一') >= 0 && table.indexOf('2026-12-16 周三') >= 0, table);
+check('日期表含七天', table.indexOf('2026-12-14 周一') >= 0 && table.indexOf('2026-12-20 周日') >= 0 && table.indexOf('2026-12-21 周一') < 0, table);
+check('三天后解析为 +3 天', extractExpression('三天后去银行', TODAY).date === '2026-12-17');
 
 // v0.1.1 语义：明确日期 create，歧义 clarify，缺日期默认今天且 create
 const tonight = resolveTodoDate({ title: '今晚背单词', today: TODAY });

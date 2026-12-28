@@ -27,8 +27,8 @@ export const PROMPT_VERSION = '1.8.2';
 
 const WEEK_SHORT = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 
-/** 把"今天起三天"写成对照表，省得模型自己做星期算术 */
-export function buildDateTable(today, days = 3) {
+/** 把"今天起七天"写成对照表，省得模型自己做星期算术 */
+export function buildDateTable(today, days = 7) {
   const list = [];
   for (let i = 0; i < days; i += 1) {
     const d = new Date(today + 'T12:00:00Z');
@@ -41,7 +41,7 @@ export function buildDateTable(today, days = 3) {
 const SYSTEM_TEMPLATE = `你在一个中文待办 App 里，负责把一条待办变成可执行的建议。
 
 今天是 {{today}}（{{weekday}}），用户在 {{city}}，时区 {{tz}}。
-你可以查询的日期共三天：{{dateTable}}。
+你可以查询的日期共七天：{{dateTable}}。
 代码已经算好这条待办的日期，写在用户消息的 resolved_date 里。不要自行换算日期，所有字段里的日期都必须等于它。
 
 判断规则：

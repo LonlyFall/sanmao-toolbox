@@ -81,7 +81,7 @@ check('Evidence 文本带 verdict_must_be_unknown 与 fact id', evidencePromptTe
 const toolErr = make('明天记得去跑步', null, { toolError: true });
 check('工具失败：required_unknowns=[tool_error]、must unknown', JSON.stringify(toolErr.evidence.requiredUnknowns) === JSON.stringify(['tool_error']) && toolErr.evidence.verdictMustBeUnknown === true && toolErr.evidence.dataStatus === 'tool_error', toolErr.evidence.requiredUnknowns);
 const outRange = make('明天记得去跑步', null, { outOfRange: true });
-check('超出三天：required_unknowns=[out_of_range]', JSON.stringify(outRange.evidence.requiredUnknowns) === JSON.stringify(['out_of_range']) && outRange.evidence.verdictMustBeUnknown === true && outRange.evidence.dataStatus === 'out_of_range', outRange.evidence.requiredUnknowns);
+check('超出可查范围：required_unknowns=[out_of_range]', JSON.stringify(outRange.evidence.requiredUnknowns) === JSON.stringify(['out_of_range']) && outRange.evidence.verdictMustBeUnknown === true && outRange.evidence.dataStatus === 'out_of_range', outRange.evidence.requiredUnknowns);
 
 /* ---------------- 输出规范 / 校验 ---------------- */
 

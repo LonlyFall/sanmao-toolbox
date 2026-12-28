@@ -98,7 +98,7 @@ function addFact(facts, id, value, opts = {}) {
  * @param {object[]} ctx.payloads 工具网关的成功天气 payload
  * @param {string} [ctx.place]   用户填写/选中的地点
  * @param {boolean} [ctx.toolError]  查天气失败（室内外都会查）
- * @param {boolean} [ctx.outOfRange] 待办日期超出可查三天
+ * @param {boolean} [ctx.outOfRange] 待办日期超出可查七天
  * @returns {object} evidence
  */
 export function buildEvidence({

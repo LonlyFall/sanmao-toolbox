@@ -55,7 +55,7 @@ async function postJSON(url, body, timeoutMs, today) {
     const date = String((body && body.date) || '');
     if (!city) return errorPayload('BAD_REQUEST', '缺少 city');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return errorPayload('BAD_REQUEST', 'date 必须是 YYYY-MM-DD');
-    const latest = addDays(today, 2);
+  const latest = addDays(today, 6);
     if (date < today || date > latest) {
       return errorPayload('DATE_OUT_OF_RANGE', '只能查 ' + today + ' 到 ' + latest);
     }

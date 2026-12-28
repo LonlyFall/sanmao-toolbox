@@ -118,7 +118,7 @@ function validateArgs(args) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
     return { ok: false, code: 'BAD_REQUEST', message: 'date 必须是 YYYY-MM-DD' };
   }
-  const latest = addDays(TODAY_ARG, 2);
+const latest = addDays(TODAY_ARG, 6);
   if (date < TODAY_ARG || date > latest) {
     return { ok: false, code: 'DATE_OUT_OF_RANGE', message: `只能查 ${TODAY_ARG} 到 ${latest}` };
   }

@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 日期归一（#10 P1）
  * ------------------------------------------------------------------
  * 日期由代码算，模型只填 schema：
@@ -164,7 +164,7 @@ export function extractExpression(text, today) {
     };
   }
 
-  m = /(大后天)/.exec(s);
+  m = /(大后天|三天后)/.exec(s);
   if (m) {
     return { raw: m[1], date: addDays(base, 3), period: '', ambiguous: false, candidates: [], isRelative: true, kind: 'day_after_3' };
   }
@@ -354,8 +354,8 @@ export function resolveTodoDate({ title, note, today, dueAt } = {}) {
   };
 }
 
-/** 给提示词注入用的三天对照表 */
-export function dateTable(today, days = 3) {
+/** 给提示词注入用的日期对照表（默认今天起七天） */
+export function dateTable(today, days = 7) {
   const list = [];
   for (let i = 0; i < days; i += 1) {
     const d = addDays(today, i);
