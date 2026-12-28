@@ -2,7 +2,7 @@
  * ReAct 循环端到端测试
  * 前置：Mock 模型（18080）+ 工具网关（7801，fixture 模式）
  *   node tools/mock-model-server.mjs --port 18080
- *   node tools/tool-gateway.mjs --fixture --port 7801
+ *   node backend/tool-gateway/tool-gateway.mjs --fixture --port 7801
  *   node tools/agent-loop.test.mjs
  */
 

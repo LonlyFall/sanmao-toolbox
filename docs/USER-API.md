@@ -1,83 +1,145 @@
-# 用户与地点词典 API
+# 用户、词典、知识库与待办 API
 
-跑在**电脑上**（和工具网关同进程、同端口），数据只存在本地 SQLite，不上云。
+> 2026-12-28 起由 **Java Servlet 后端**（`backend/`，Tomcat 11，上下文 `/sanmao`）提供，数据只存在本地
+> SQLite `database/users.db`，不上云。移动 App 仍通过工具网关 7801 访问这些路径时，工具网关会把
+> `/api/*` 与 `/v1/todo/parse` 原样转发到 Java 后端。
 
-```bash
-node tools/tool-gateway.mjs --port 7801
-# 数据库默认在 data/users.db，可用 MMBOX_DATA 指向别的目录
+## 启动
+
+```powershell
+# 仓库根目录：一键打包 + 部署 WAR + 启动工具网关 + Tomcat
+powershell -ExecutionPolicy Bypass -File backend\run.ps1
 ```
+
+手动方式、环境变量与完整接口列表见 [backend/README.md](../backend/README.md)。
+数据库路径默认 `database/users.db`，可用 `MMBOX_DATABASE` 覆盖；建表脚本是 [database/schema.sql](../database/schema.sql)。
 
 ---
 
 ## 一、表结构
 
-三张表，不是一个用户一张表。
+不是"一个用户一张表"，全部业务表都带 `user_id`（或通过外键归属用户），按账号隔离。
 
 ```sql
-users        id, phone, username, pwd_salt, pwd_hash, created_at,
-             last_login_at, last_login_ip, last_login_hint
-sessions     token_hash, user_id, created_at, expires_at
-place_alias  id, user_id, alias, meaning, created_at, updated_at
+users          id, phone, username, pwd_salt, pwd_hash, created_at,
+               last_login_at, last_login_ip, last_login_hint
+sessions       token_hash, user_id, created_at, expires_at
+place_alias    id, user_id, alias, meaning, created_at, updated_at     -- 旧兼容
+lexicon_state  user_id, rev, updated_at
+lexicon_entry  id, user_id, term, meaning, type, tags, version, ...    -- 地点词典
+kb_doc         id, user_id, title, source, created_at
+kb_chunk       id, doc_id, user_id, seq, text, embedding BLOB, created_at
+todos          id, user_id, title, note, due_at, place, remind, mode, category,
+               created_at, updated_at, completed_at, status, demo,
+               suggestion_state, suggestion_content, suggestion_error_code,
+               suggestion_trace, suggestion_created_at
+app_settings   key, value, updated_at
 ```
 
-### 为什么不为每个用户建一张地点表
-
-"一个用户一张表"看起来直观，但代价是：
-
-- 用户多了就是几十上百张同结构的表，查"所有用户的某个地点"要拼表名
-- 加一个字段（比如 `category`）要给每张表都改一遍
-- 删用户要删表，事务和外键都不好处理
-
-`place_alias` 加 `user_id` 一行搞定，还自带 `(user_id, alias)` 唯一约束，
-同一用户的同名地点是**更新**而不是新增。真实项目里没人按用户分表。
+- `place_alias` 为旧原型保留，新词典写入 `lexicon_entry`；同一用户 `term` 唯一。
+- `todos` 每条待办同时保存最近一次建议的状态/内容/错误码/追踪信息。
+- `app_settings` 是单例 key-value：`modelBase`、`modelName`、`gatewayBase`、`city`。
 
 ---
 
-## 二、接口
+## 二、通用约定
 
-业务错误一律 HTTP 200 + `{"ok":false,"error":{"code":"...","message":"..."}}`，
-客户端只看 `error.code`。
+- 业务错误：HTTP 200 + `{"ok":false,"error":{"code":"...","message":"...","retryable":false,"details":?}}`，客户端看 `error.code`。
+- 需要登录的接口：`Authorization: Bearer <token>`；未登录返回 `UNAUTHORIZED`。
+- 除 `settings`、`self-check`、`health` 外，`/api/*` 都需要登录。
+- 移动端兼容的 `/v1/todo/parse` 可匿名调用；带 token 时会额外使用该账号词典辅助解析。
+
+### 账号
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| POST | `/api/register` | 注册 |
-| POST | `/api/login` | 登录，返回 token |
+| POST | `/api/register` | 注册：`{phone, username, password}`；手机号 `1[3-9]\d{9}`，账号名 2–20 位可中文，密码 ≥ 8 位 |
+| POST | `/api/login` | 登录：`{account, password}`（手机号或账号名），返回 token 与 user |
 | POST | `/api/logout` | 注销当前 token |
-| GET | `/api/me` | 当前用户 + 地点词典 |
-| GET | `/api/aliases` | 地点列表 |
-| POST | `/api/aliases` | 新增或更新地点 |
-| DELETE | `/api/aliases/{id}` | 删除地点 |
+| GET | `/api/me` | 当前用户 + 旧 `/api/aliases` 列表 |
 
-需要登录的接口带 `Authorization: Bearer <token>`。
+`user.lastLoginHint` 由来源 IP 推断，只有 `本机 / 局域网 / 外部网络`。
+错误码：`BAD_PHONE`、`BAD_USERNAME`、`WEAK_PASSWORD`、`PHONE_TAKEN`、`USERNAME_TAKEN`、`BAD_CREDENTIALS`、`UNAUTHORIZED`。
 
-### 注册
+### 地点词典（/api/lexicon）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/lexicon` | 整包快照 `{version, source:"user", updated_at, entries}` |
+| POST | `/api/lexicon/entries` | 新增，body 带 `base_version`；`term` 1–20 字且唯一，`meaning` 1–80 字，`type` 六选一，`tags` 0–5 个（每个 1–12 字） |
+| PUT（或 POST） | `/api/lexicon/entries/{id}` | 修改，带 `base_version`；实际有改动才使词条 `version` +1 |
+| DELETE | `/api/lexicon/entries/{id}?base_version=...` | 删除 |
+| GET/POST | `/api/aliases` | 旧接口兼容（读写同一份数据） |
+| DELETE | `/api/aliases/{id}` | 旧接口兼容 |
+
+- `type` 取值：`place`、`person`、`org`、`item`、`time_alias`、`other`；`time_alias` 的含义形如 `09:00` 或 `09:00-10:30`。
+- 每次增删改把词库版本 `lex-YYYY-MM-DD-NN` 递增；版本过期返回 `LEXICON_CONFLICT` 并附最新快照（`details.current`）。
+- 上限 500 条或 64KB，超出返回 `LEXICON_TOO_LARGE`。
+- 其他错误：`LEXICON_INVALID`（`details.field` 指明字段）、`LEXICON_DUPLICATE_TERM`、`LEXICON_NOT_FOUND`。
+
+### 知识库（/api/kb）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/kb/documents` | 文档列表 `{documents:[{id,title,source,created_at,chunks}], embed:false}` |
+| POST | `/api/kb/documents` | `{title, text, source?}`；自动按 300 字/50 字重叠切片 |
+| POST | `/api/kb/search` | `{query, topK?}`，返回 `{mode:"keyword", hits:[{id,docId,title,seq,text,score,mode}]}` |
+| DELETE | `/api/kb/documents/{id}` | 删除文档及其片段 |
+
+- 只接受纯文本（`.txt`/`.md` 内容）；单次正文上限 64KB，标题上限 100 字。
+- **当前 Java 实现为关键词检索**（中文二元词 + 英文/数字词重合度）：旧 Node 版的可选向量检索暂未迁移，响应中 `embed:false`、`mode:"keyword"`。
+- 切片、检索都先按 `user_id` 过滤，查询永远只在自己的文档里。
+
+### 待办与统计（/api/todos、/api/stats）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/todos` | 当前账号全部待办（含 suggestion 字段） |
+| POST | `/api/todos` | 新建：`{title, note?, dueAt?, place?, remind?, mode?, category?}` |
+| GET | `/api/todos/{id}` | 单条待办 |
+| PUT | `/api/todos/{id}` | 修改待办 |
+| DELETE | `/api/todos/{id}` | 删除待办 |
+| POST | `/api/todos/{id}/toggle` | 切换完成状态，返回更新后的待办 |
+| POST | `/api/todos/{id}/advice` | 生成/重新生成建议并写回待办 |
+| POST | `/api/todos/demo` | 添加 14 条示例待办（7 完成 / 7 未完成，含 2 条超期） |
+| DELETE | `/api/todos/demo` | 清除当前账号的示例待办 |
+| GET | `/api/stats` | `{total, done, open, overdue, completionRate, categories, activeCategories, topCategory, categoryCount, hasDemo}` |
+
+- `remind` 取值 `notify` / `sound` / `alarm`；`mode` 取值 `daily` / `compact`；`category` 取值 `study` / `work` / `life` / `outing` / `other`。
+- 建议生成流程：分类/日期/天气证据 → 请求模型返回结构化决策 → 校验 → 确定性渲染；模型或天气不可用时按契约降级并给出错误码，待办仍保留。
+- 建议状态 `suggestion.state`：`pending` / `ok` / `stale`（待办修改后旧建议）/ `failed`。
+
+### 一句话待办解析
+
+- PC Web：`POST /api/parse`，body `{inputText}`，登录后调用；返回 `{ok:true, data: <todo-parse-v0.1>}`。
+- 移动兼容：`POST /v1/todo/parse`，body `{input_text, lexicon?, ...}`，响应是 `todo-parse-v0.1` 顶层对象：
 
 ```json
-POST /api/register
-{"phone":"13800138000","username":"小猫","password":"至少八位"}
+{
+  "schema_version": "todo-parse-v0.1",
+  "input_text": "明天上午9点去图书馆还书",
+  "reference_now": "2026-12-28T18:25:13+08:00",
+  "timezone": "Asia/Shanghai",
+  "parse": {
+    "overall_action": "create",
+    "confidence": 0.95,
+    "item": {"status": "ok", "value": "去图书馆还书"},
+    "time": {"status": "ok", "expression": "明天上午9点", "date": "2026-12-29", "time_start": "09:00", "time_end": null, "is_relative": true, "need_clarification": false, "clarification_question": null},
+    "location": {"status": "ok", "value": "图书馆", "source": "user_text"}
+  }
+}
 ```
 
-规则：手机号 `1[3-9]xxxxxxxxx`；账号名 2–20 位，可中文；密码 ≥ 8 位。
+模型调用失败或输出不合法时自动退化为规则解析；契约副本见
+`tools/schemas/todo-parse-v0.1.json`，Agent 侧使用说明见 `apps/random-alarm-toolbox`。
 
-### 登录
+### 设置与自检
 
-```json
-POST /api/login
-{"account":"13800138000 或 账号名","password":"..."}
-→ {"ok":true,"token":"64 位十六进制","user":{...},"aliases":[...]}
-```
-
-`user.lastLoginHint` 由来源 IP 推断，只有 `本机 / 局域网 / 外部网络` 三种。
-**局域网 IP 没有地理位置**，想要"广州·番禺"这类信息必须接 IP 库或定位，那是另一件事。
-
-### 地点词典
-
-```json
-POST /api/aliases
-{"alias":"42栋","meaning":"番禺校区教学楼 42 栋，从宿舍步行约 8 分钟"}
-```
-
-同名再提交就是更新，返回里 `updated: true`。
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/settings` | 返回 `{modelBase, modelName, gatewayBase, city}` |
+| PUT | `/api/settings` | 保存上述设置到 `app_settings`（无需登录） |
+| POST | `/api/self-check` | 探测模型 `/v1/models` 与工具网关 `/health`，返回 `{ok, model, gateway, advice, headline}` |
 
 ---
 
@@ -85,87 +147,28 @@ POST /api/aliases
 
 | 项 | 做法 |
 | --- | --- |
-| 密码 | `scrypt` 派生（64 字节）+ 每用户 16 字节随机盐，**不存明文也不存可逆密文** |
-| 密码比较 | `timingSafeEqual`，避免时序侧信道 |
-| 会话 | 32 字节随机 token，库里只存它的 SHA-256，30 天过期 |
-| 返回体 | 永远不含 `pwd_hash` / `pwd_salt` |
-| 网络 | 只监听局域网，不做公网暴露 |
+| 密码 | scrypt 派生（N=16384, r=8, p=1，64 字节）+ 每用户 16 字节随机盐，不存明文；与旧 Node 库兼容 |
+| 密码比较 | `MessageDigest.isEqual`（等价于旧版 timingSafeEqual） |
+| 会话 | 32 字节随机 token，库里只存 SHA-256，30 天过期；退出即删会话 |
+| 返回体 | 不含 `pwd_hash` / `pwd_salt` |
+| 数据隔离 | 词典、知识库、待办、统计全部按 `user_id` 查询/写入 |
+| 网络 | 默认本地/局域网使用，不做公网暴露 |
 
-**已知缺口**：没有登录失败次数限制、没有验证码、没有密码重置。
-个人局域网工具够用，一旦要放到公网必须补。
-
----
-
-## 四、测试
-
-```bash
-node tools/user-api.test.mjs
-```
-
-自己拉起一个临时网关（独立数据目录，跑完删除），覆盖 19 项：注册/重复手机号/
-弱密码/登录/错密码/未登录拦截/地点增改删/登出失效。
+已知缺口：没有登录失败次数限制、验证码、密码重置、多设备会话管理。
 
 ---
 
-## 五、知识库（L2 文档层）
+## 四、验证
 
-地点别名是 L1（精确匹配），文档是 L2（语义检索）。两者都按 `user_id` 隔离。
+重构时已执行的 HTTP 联调（临时脚本不提交）覆盖：
 
-### 表
+- 设置读写、自检（模型 + 工具网关）
+- 注册、登录、`/api/me`、退出
+- 待办创建、建议生成（真实模型 + 天气）、换一条、完成、统计、删除、示例数据添加/清除
+- 一句话解析（真实模型）
+- 词典新增/修改/删除（含版本）
+- 知识库上传/列表/检索/删除
+- 移动端旧配置经 7801 转发：登录、`/api/me`、词典、知识库、解析、天气、附近场所鉴权
 
-```sql
-kb_doc    id, user_id, title, source, created_at
-kb_chunk  id, doc_id, user_id, seq, text, embedding BLOB, created_at
-```
-
-`embedding` 存 Float32 的二进制，不存 JSON——体积小一半，取出来直接算余弦。
-
-### 接口
-
-| 方法 | 路径 | 说明 |
-| --- | --- | --- |
-| POST | `/api/kb/documents` | `{title, text}`，自动切片并生成向量 |
-| GET | `/api/kb/documents` | 文档列表（含片段数） |
-| DELETE | `/api/kb/documents/{id}` | 删除文档及其片段 |
-| POST | `/api/kb/search` | `{query, topK}`，返回片段与得分 |
-
-### 切片
-
-默认 300 字一片、50 字重叠，按段落优先，超长段落按 `。！？` 句子边界切。
-
-### 两种检索模式
-
-| 条件 | 模式 | 说明 |
-| --- | --- | --- |
-| 配了 `EMBED_BASE` 且取到向量 | `vector` | 余弦相似度 |
-| 没配 / 取不到 | `keyword` | 中文二元词重合度，零依赖 |
-
-```bash
-# 用 LM Studio 的 embedding 模型（另加载一个小的，别和 9B 抢显存）
-EMBED_BASE=http://127.0.0.1:1234 EMBED_MODEL=text-embedding-bge-m3 \
-  node tools/tool-gateway.mjs --port 7801
-```
-
-不配也能用，关键词模式对"42栋""编译原理"这类具体名词足够；只有语义模糊的查询（"上次那家好吃的店"）才必须上向量。
-
-### 隔离
-
-检索时先 `WHERE user_id = ?` 取片段，再算相似度。**不能先全库搜再过滤**——
-那样既慢，又会出现"前十条全是别人的"。
-
-### 测试
-
-```bash
-node tools/kb-api.test.mjs      # 15 项：切片、检索、跨用户隔离、跨用户删除
-node tools/kb-vector.test.mjs   # 6 项：向量链路（用假 embedding 服务）
-```
-
----
-
-## 六、还没做
-
-1. **App 端的登录界面**——现在只有接口，手机上还进不去
-2. **地点词典注入模型**——需要改 prompt（v1.6.0）并重跑验收。
-   建议做成确定性的中文对照块塞进 system prompt，而不是让模型自己推断"42栋"是什么
-3. 多设备登录管理、密码修改、注销账号
-4. PDF / 网页入库（现在只收纯文本）
+重复验证请按 [backend/README.md](../backend/README.md) 启动后自行调用接口；
+旧 `tools/user-api.test.mjs`、`tools/lexicon-api.test.mjs`、`tools/kb-api.test.mjs` 等 Node 网关测试已随旧后端移除。

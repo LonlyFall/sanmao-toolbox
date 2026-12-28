@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>三猫工具箱 · 电脑端</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <svg class="brand-icon" viewBox="0 0 40 40" aria-hidden="true">
+        <rect width="40" height="40" rx="12" fill="#157a52"></rect>
+        <g fill="#fff">
+          <ellipse cx="20" cy="24" rx="7" ry="6"></ellipse>
+          <circle cx="12" cy="17" r="3"></circle>
+          <circle cx="17" cy="12" r="3"></circle>
+          <circle cx="23" cy="12" r="3"></circle>
+          <circle cx="28" cy="17" r="3"></circle>
+        </g>
+      </svg>
+      <div>
+        <div class="brand-name">三猫工具箱</div>
+        <div class="brand-sub">智能待办 · 本地优先</div>
+      </div>
+    </div>
+
+    <nav class="nav" aria-label="主导航">
+      <button class="nav-item" data-page="work" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="4"></rect><path d="M8 9h8M8 13h8M8 17h5"></path></svg>
+        <span>待办工作台</span><span class="nav-count" id="navTodoCount"></span>
+      </button>
+      <button class="nav-item" data-page="stats" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16"></path><path d="M6 16v-4M12 16V7M18 16V9"></path></svg>
+        <span>待办统计</span>
+      </button>
+      <button class="nav-item" data-page="lexicon" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h11a3 3 0 0 1 3 3v13H7a2 2 0 0 1-2-2z"></path><path d="M5 18.5A2.5 2.5 0 0 1 7.5 16H19"></path></svg>
+        <span>地点词典</span>
+      </button>
+      <button class="nav-item" data-page="kb" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5.5" rx="7.5" ry="2.8"></ellipse><path d="M4.5 5.5v6c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8v-6"></path><path d="M4.5 11.5v6c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8v-6"></path></svg>
+        <span>知识库</span>
+      </button>
+      <button class="nav-item" data-page="settings" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h9M18 7h2M4 17h2M11 17h9"></path><circle cx="15.5" cy="7" r="2.2"></circle><circle cx="8.5" cy="17" r="2.2"></circle></svg>
+        <span>连接与账号</span>
+      </button>
+    </nav>
+
+    <div class="sidebar-foot">
+      <div class="local-card">
+        <strong>本地优先数据</strong>
+        <p>待办与建议只保存在本机浏览器；模型、天气与账号密钥只留在电脑端，不上传云端。</p>
+      </div>
+      <div class="version">电脑端 Web · 对应 App v1.2.5</div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="page-heading">
+        <h1 id="pageTitle">待办工作台</h1>
+        <p id="pageSub">待办、建议与一句话建单集中在同一个工作台</p>
+      </div>
+      <div class="top-actions" id="topActions"></div>
+    </header>
+    <div class="content" id="pageHost"></div>
+  </main>
+</div>
+
+<div id="drawerRoot"></div>
+<div id="modalRoot"></div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script type="module" src="./app.js"></script>
+</body>
+</html>

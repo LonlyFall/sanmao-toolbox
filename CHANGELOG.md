@@ -9,9 +9,18 @@
 
 ## [Unreleased]
 
+### 重构（2026-12-28 Java Servlet 后端）
+
+- 业务后端迁移到 Java Servlet 6.1（Tomcat 11）+ SQLite：`backend/` 接管账号、地点词典、知识库、待办 CRUD、统计、智能建议生成、一句话建单、连接设置与自检；数据库与建表脚本在 `database/`（新增 `todos`、`app_settings`），账号密码 scrypt 与旧库兼容
+- 目录重组：`apps/pc-toolbox` → `frontend/pc-web`；PC Web 改为轻前端（只调用 `/sanmao/api/*`），由 Maven 打进 WAR，不再使用前端 store/harness/统计/解析 JS 业务模块，也不再需要 `serve-pc-web.mjs`
+- 工具网关移到 `backend/tool-gateway/` 并裁剪为纯天气/附近场所服务（`/tools/get_weather`、`/tools/location/nearby`、`/health`），不读写业务数据库；为兼容未改动的移动 App，将 `/api/*` 与 `/v1/todo/parse` 透明转发到 Java 后端
+- 移动 App 保留 `apps/random-alarm-toolbox` 不动（运行源码未改）；移除旧 `tools/` 下的 Node 业务网关、用户库、知识库、解析、旧建表与旧测试脚手架，以及 `apps/pc-toolbox`、`data/users.db`、1235 TCP 转发
+- 新增 `backend/run.ps1` 一键打包/部署/启动；`backend/README.md`、`frontend/pc-web/README.md`、`backend/tool-gateway/README.md` 更新架构与启动说明
+- 验证：Java HTTP 联调全通过；Puppeteer 真浏览器 E2E 全通过（0 控制台错误 / 0 异常 HTTP 响应）；移动端经 7801 转发的登录/词典/知识库/解析/天气/附近场所兼容测试全通过
+
 ### 新增
 
-- 电脑端 Web 版（`apps/pc-toolbox`）：复用现有 store / api / harness / 统计 / 解析模块，提供桌面布局的待办与建议、一句话建单、统计、账号、地点词典、知识库、连接设置与连通性自检；`node tools/serve-pc-web.mjs` 启动
+- 电脑端 Web 版（`frontend/pc-web`）：桌面布局的待办与建议、一句话建单、统计、账号、地点词典、知识库、连接设置与连通性自检；现为调用 Java 后端的轻前端，静态文件打进 `sanmao.war`
 - 模型侧 harness v0.2（#18）：Evidence 归一（facts / gaps / required_unknowns）、`todo-advice-v0.2` 决策 schema（无 `advice_text`）、`validateDecision` 语义校验、`renderDecision` 确定性渲染；client 接入后无数据/无时段时不再让模型写结论
 - `common/agent/harness/`：`evidence.js`、`contract.js`、`validate.js`、`render.js`；设计与阈值见 `docs/HARNESS.md`
 - `test/harness.test.mjs` 65 项；真模型严格全量：`contract-gate` 20 条 × 3 轮、`date-gate` 32 条 × 3 轮全部通过，见 `docs/reports/contract-gate-harness-v0.2-r1-r3.md`、`docs/reports/date-gate-harness-v0.2-r1-r3.md`

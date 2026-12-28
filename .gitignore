@@ -10,9 +10,6 @@ packaging/h5/src/
 packaging/h5/unpackage/
 dist/
 
-# 本地密钥（和风/高德的 Key 不进仓库）
-tools/env.local
-
 # 截图产物
 packaging/verify/*.png
 
@@ -33,6 +30,14 @@ Thumbs.db
 
 # 本地数据库
 data/
+database/*.db
+database/*.db-*
+
+# Java 后端构建产物
+backend/target/
+
+# 工具网关本地密钥
+backend/tool-gateway/env.local
 
 # 从 E 盘复制过来的模型侧资料（含课程 pptx/docx，不适合进代码仓库）
 model-side/

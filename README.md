@@ -1,172 +1,160 @@
 # 三猫工具箱 · MMBox
 
-三猫工具箱是一个面向 Android 的 uni-app 工具集合，当前包含随机闹钟与智能待办两个模块，并提供一套本地大模型接入、天气工具、用户库和知识库的配套脚手架。
+三猫工具箱是一个面向 Android 的 uni-app 工具集合（随机闹钟 + 智能待办），并配套一套本地大模型、天气工具、
+用户库和知识库。**2026-12-28 起业务后端改为 Java Servlet**：账号、地点词典、知识库、待办、统计、建议生成、
+一句话建单、连接设置全部由 `backend/` 的 Java 后端处理；PC Web 是轻前端；移动 App 保持在
+`apps/random-alarm-toolbox` 不变。
 
 - **随机闹钟**：在指定时间窗口内按可配置策略随机定时响铃，界面不直接显示抽中的时刻。
-- **智能待办**：结合本地运行的 OpenAI 兼容大模型与天气数据生成可执行建议，待办文本与密钥不离开局域网。
-- **用户与知识库**：使用 SQLite 保存账号、地点词典和用户隔离的文档知识，支持向量与关键词双路检索。
-- **契约验收**：提供 20 条测试用例和真模型/真数据检查工具，可量化工具调用与回答质量。
+- **智能待办**：结合本地 OpenAI 兼容大模型与天气数据生成可执行建议；待办、建议、统计保存在后端 SQLite；模型与密钥不离开局域网。
+- **用户与知识库**：SQLite 保存账号、会话、地点词典、待办和用户隔离的文档切片，支持关键词检索。
+- **架构**：Java Servlet 6.1（Tomcat 11）负责全部业务数据/逻辑；Node 只保留天气/附近场所工具网关，并把移动端旧业务路径透明转发给 Java。
 
-> 版本号与更新记录见 [CHANGELOG.md](CHANGELOG.md)，当前版本见文末「最近更新」。
+> 版本号与更新记录见 [CHANGELOG.md](CHANGELOG.md)。
 
-## 功能概览
+## 架构与目录
 
-### 随机闹钟
+```text
+sanmao-toolbox/
+├── backend/                       Java Servlet 业务后端（Maven WAR 工程）
+│   ├── src/main/java/...          账号/词典/知识库/待办/统计/建议/解析/设置/工具代理
+│   ├── pom.xml                    WAR 打包，静态资源源目录指向 frontend/pc-web
+│   ├── run.ps1                    一键打包 + 部署 WAR + 起工具网关 + 起 Tomcat
+│   ├── README.md                  后端构建/接口/配置说明
+│   └── tool-gateway/              Node 纯工具服务：天气 + 附近场所（/tools/*、/health）
+├── frontend/
+│   └── pc-web/                    PC Web 轻前端（只调用 Java 后端 API）
+├── database/
+│   ├── schema.sql                 建表脚本（含 todos、app_settings）
+│   └── users.db                   本地数据库（已 gitignore）
+├── apps/random-alarm-toolbox/     移动 App（uni-app 源码，未迁移）
+├── tools/                         模型侧 harness 验收脚手架（Mock/契约脚本，不是业务后端）
+├── docs/                          接口与开发文档、验收报告
+├── contract.md                    智能待办模型接入契约
+└── CHANGELOG.md                   版本更新记录
+```
 
-- 在「最早时间」到「最晚时间」窗口内随机选择响铃时刻
-- 支持偏后钟形分布等随机策略与参数配置
-- 支持贪睡、重复计划、响铃页和权限自检
-- Android 支持精确闹钟、开机恢复广播和自启动引导
-- H5 可用于界面预览与算法实验，无法真正唤起系统闹钟
+### 数据流
 
-### 智能待办
-
-- 待办保存到本机，异步生成建议并支持失败重试
-- 手机通过局域网访问电脑上的 LM Studio、Ollama 或其他 OpenAI 兼容服务
-- 工具网关按需查询天气；密钥只保存在电脑的本地环境配置中
-- 支持和风、Open-Meteo、高德及 fixture 固定数据来源
-- 支持用户账号、Bearer 会话、地点词典和知识库文档
-- 待办统计：App 内展示完成率环形图、完成状态与人工分类的完成率分析，可载入示例数据演示
+```text
+PC 浏览器 ──/sanmao/api/*──▶ Java Servlet（Tomcat 11）──▶ SQLite database/users.db
+                                  │
+                                  ├─ 建议/解析 ──▶ LM Studio（OpenAI 兼容，1234）
+                                  └─ 天气/附近场所 ──▶ Node 工具网关 backend/tool-gateway（7801）
+移动 App ──/api/*、/v1/todo/parse──▶ 工具网关 7801 ──透明转发──▶ Java Servlet
+         └─/tools/*、/health─────▶ 工具网关 7801（本地执行）
+```
 
 ## 快速开始
 
 ### 环境要求
 
-- Android / uni-app：HBuilderX
-- 本地脚手架：Node.js 22+
-- APK 打包：JDK 17+、Android SDK、Gradle 8.7+
-- 智能待办模型：任一 OpenAI `/v1/chat/completions`兼容服务
+- 后端：JDK 21、Maven 3.9+、Tomcat 11（Servlet 6.1）
+- 工具网关 / 前端构建：Node.js 22+
+- 本地模型：LM Studio 或其他 OpenAI `/v1/chat/completions` 兼容服务（默认 `127.0.0.1:1234`，模型 `qwen3.5-9b`）
+- 移动 App：HBuilderX；APK 打包另需 Android SDK、Gradle 8.7+
 
-### 在 HBuilderX 中运行 App
+### 启动后端与 PC Web
 
-1. 使用 HBuilderX 打开 `apps/random-alarm-toolbox`。
-2. 在 `manifest.json` 中重新获取或配置自己的 `appid`。
-3. 连接 Android 手机并运行到标准 App 基座。
-4. 首次进入后按提示完成通知、闹钟和厂商后台权限自检。
+1. 启动模型服务（例如打开 LM Studio，加载 `qwen3.5-9b` 并开启本地服务器 1234）。
+2. 按需配置工具网关密钥：复制 `backend/tool-gateway/env.local.example` 为 `env.local` 并填入
+   `QWEATHER_KEY` / `AMAP_KEY` 等（可选；无 Key 时天气走免注册的 Open-Meteo）。
+3. 在仓库根目录运行：
 
-不依赖第三方 UI 或路由框架；详细说明见 [应用 README](apps/random-alarm-toolbox/README.md)。
+```powershell
+powershell -ExecutionPolicy Bypass -File backend\run.ps1
+```
 
-### 打包 APK
+脚本会 `mvn clean package`、把 `backend/target/sanmao.war` 复制到 Tomcat `webapps/`、在 7801 尚未监听时启动工具网关，
+再设置后端环境变量并启动 Tomcat（详见 [backend/README.md](backend/README.md)）。
+4. 打开 PC Web：<http://127.0.0.1:8080/sanmao/>，到「连接与账号」登录或注册，点「保存并自检」检查模型与工具网关。
+5. 健康检查：<http://127.0.0.1:8080/sanmao/health>。
+
+也可以手动启动工具网关：
+
+```powershell
+node backend/tool-gateway/tool-gateway.mjs --port 7801
+node backend/tool-gateway/tool-gateway.mjs --port 7801 --fixture   # 固定数据调试
+```
+
+### 移动 App
+
+1. 使用 HBuilderX 打开 `apps/random-alarm-toolbox`，按需重新获取 `appid`，运行到标准 App 基座。
+2. 在 App 的「智能待办 → 设置」中填写：
+   - 模型地址：例如 `http://<电脑局域网IP>:1234`（若只监听本机，需要自行做端口转发，见下）
+   - 工具网关地址：例如 `http://<电脑局域网IP>:7801`（登录/词典/知识库/解析会经 7801 透明转发到 Java 后端）
+   - 城市：例如 `广州`
+3. 也可把网关地址指向 `http://<电脑局域网IP>:8080/sanmao`（Java 后端本身提供 `/api/*`、`/v1/todo/parse`、`/tools/get_weather`）。
+
+打包 APK：
 
 ```powershell
 powershell -File apps/random-alarm-toolbox/packaging/build-apk.ps1
 ```
 
-打包产物默认输出到 `apps/random-alarm-toolbox/dist/`。
+产物默认输出到 `apps/random-alarm-toolbox/dist/`。详细说明见 [应用 README](apps/random-alarm-toolbox/README.md)。
 
-### 启动智能待办服务
+## 数据与安全
 
-先复制环境变量示例并填写需要的密钥：
+- 数据库：`database/users.db`（`database/*.db*` 已 gitignore），建表脚本：[database/schema.sql](database/schema.sql)。
+- 全部业务数据按 `user_id` 隔离；密码为 scrypt（与旧 Node 账号兼容），会话只保存 token 的 SHA-256。
+- 密钥只在 `backend/tool-gateway/env.local`（已 gitignore）；前端不保存任何 API Key。
+- 移动与 PC 的 `localStorage` 只保存登录 token 与用户缓存，不再保存业务数据（PC Web 新前端只缓存登录态）。
+- 历史 Node 网关、用户库、知识库、解析服务及旧建表脚本已移除；旧 PC 静态服务与 1235 转发也不再需要。
 
-```bash
-cp tools/env.local.example tools/env.local
-```
+## 后端接口概览
 
-启动天气工具网关与用户/知识库接口（默认监听 `7801`）：
+Java 后端上下文为 `/sanmao`，例如 `POST http://127.0.0.1:8080/sanmao/api/login`：
 
-```bash
-node tools/tool-gateway.mjs --port 7801
-```
+| 模块 | 接口 |
+| --- | --- |
+| 账号 | `POST /api/register`、`POST /api/login`、`POST /api/logout`、`GET /api/me` |
+| 地点词典 | `GET /api/lexicon`、`POST /api/lexicon/entries`、`PUT /api/lexicon/entries/{id}`、`DELETE /api/lexicon/entries/{id}`；旧 `/api/aliases` 兼容 |
+| 知识库 | `GET/POST /api/kb/documents`、`POST /api/kb/search`、`DELETE /api/kb/documents/{id}` |
+| 待办 | `GET/POST /api/todos`、`GET/PUT/DELETE /api/todos/{id}`、`POST /api/todos/{id}/toggle`、`POST /api/todos/{id}/advice`、`POST/DELETE /api/todos/demo` |
+| 统计 | `GET /api/stats` |
+| 一句话建单 | `POST /api/parse`；移动兼容 `POST /v1/todo/parse` |
+| 设置/自检 | `GET/PUT /api/settings`、`POST /api/self-check` |
+| 工具代理 | `POST /tools/get_weather`、`GET /api/location/nearby` |
+| 健康检查 | `GET /health`、`GET /api/health` |
 
-也可以直接使用固定数据完成端到端开发：
-
-```bash
-node tools/tool-gateway.mjs --fixture --port 7801
-```
-
-然后在 App 的「智能待办 → 设置」中填写：
-
-- 模型地址：例如 `http://<电脑局域网IP>:1234/v1`
-- 工具网关地址：例如 `http://<电脑局域网IP>:7801`
-- 城市名称：例如 `深圳`
-
-如果 LM Studio 只监听 `127.0.0.1`，可启动端口转发：
-
-```bash
-node tools/tcp-forward.mjs --listen 0.0.0.0 --listen-port 1235 --target-port 1234
-```
-
-Windows 可直接运行：
-
-```bat
-tools\start-services.bat
-```
-
-### 电脑端 Web 版
-
-在电脑浏览器里使用与手机 App 相同的智能待办功能（待办、建议、统计、账号、词典、知识库）：
-
-```powershell
-node tools/serve-pc-web.mjs
-```
-
-打开 `http://127.0.0.1:5174/apps/pc-toolbox/`。连接设置中模型地址填 `http://127.0.0.1:1235`，工具网关填 `http://127.0.0.1:7801`。详见 [apps/pc-toolbox/README.md](apps/pc-toolbox/README.md)。
+完整接口、字段与错误码见 [backend/README.md](backend/README.md) 与 [docs/USER-API.md](docs/USER-API.md)。
 
 ## 验收与测试
 
-运行模型契约验收：
+- Java 后端 HTTP 联调（账号、待办、建议、统计、解析、词典、知识库、设置、示例数据）已通过。
+- Puppeteer 真实浏览器 E2E（PC Web）已通过：加载、设置自检、登录、待办新建/建议/换一条/完成/删除、一句话建单、
+  统计、刷新持久化、词典 CRUD、知识库上传/检索/删除、退出登录；控制台错误与异常 HTTP 响应均为 0。
+- 移动端旧配置（7801 网关）兼容测试已通过：登录、`/api/me`、词典、知识库、解析、天气、附近场所鉴权。
+- 移动 App 自身的 JS harness 与模型契约验收脚本仍在 `tools/`：
 
 ```bash
+node tools/times.test.mjs
+node tools/agent-loop.test.mjs                # 需要 18080 Mock 模型 + 7801 fixture 工具网关
 node tools/contract-test.mjs --base http://127.0.0.1:1234 --model qwen3.5-9b
+node tools/contract-gate.mjs --rounds 3       # 20 条硬门禁（harness v0.2）
+node tools/date-gate.mjs --rounds 3           # 日期专项 32 条
 ```
 
-常用本地测试：
-
-```bash
-node tools/agent-loop.test.mjs
-node tools/user-api.test.mjs
-node tools/kb-api.test.mjs
-node tools/kb-vector.test.mjs
-node tools/live-check.mjs --todo "明天记得去跑步"
-```
-
-App 算法与语法测试：
+App 算法与语法测试（App 目录内，纯 JS/算法，不依赖后端）：
 
 ```bash
 node apps/random-alarm-toolbox/test/algorithm.test.mjs
 node apps/random-alarm-toolbox/test/syntax-check.mjs
 ```
 
-契约验收会检查漏查率、误调率、幻觉率、空泛率、参数合法率和格式合规率，并生成报告到 `docs/reports/`。
-
-## 用户与知识库接口
-
-工具网关在同一个端口上提供：
-
-- 天气工具：`POST /tools/get_weather`
-- 健康检查：`GET /health`
-- 用户与地点接口：`/api/*`
-- 知识库接口：`/api/kb/*`
-
-数据使用 SQLite 保存到 `data/users.db`，只包含本地运行所需的账号、会话、地点词典和文档切片。接口、表结构及安全说明见 [用户 API 文档](docs/USER-API.md)。
-
-## 仓库结构
-
-```text
-apps/random-alarm-toolbox/   uni-app 工程与 Android 打包壳
-tools/                       模型、天气、用户库、知识库与验收脚本
-docs/                        接口文档与验收报告
-contract.md                 智能待办模型接入契约
-CHANGELOG.md                版本更新记录
-智能待办_模型选型与接口要求.md  模型选型说明
-```
-
 ## 相关文档
 
+- [后端说明（构建 / 接口 / 配置 / 兼容）](backend/README.md)
+- [PC Web 说明](frontend/pc-web/README.md)
+- [工具网关说明](backend/tool-gateway/README.md)
 - [开发手册（构建 / 测试 / 发版）](docs/DEVELOPMENT.md)
-- [应用开发与 Android 权限说明](apps/random-alarm-toolbox/README.md)
-- [工具脚手架使用说明](tools/README.md)
-- [智能待办接入契约](contract.md)
-- [模型侧 harness v0.2（Evidence / 决策 / 校验 / 渲染）](docs/HARNESS.md)
 - [用户与知识库 API](docs/USER-API.md)
+- [应用开发与 Android 权限说明](apps/random-alarm-toolbox/README.md)
+- [模型侧 harness v0.2（Evidence / 决策 / 校验 / 渲染）](docs/HARNESS.md)
+- [智能待办接入契约](contract.md)
+- [tools 验收脚手架](tools/README.md)
 - [更新日志](CHANGELOG.md)
-
-## 安全与隐私
-
-- 模型和天气服务可全部运行在局域网内。
-- 密钥应放在 `tools/env.local`，该文件已加入 `.gitignore`。
-- 数据库与用户数据位于 `data/`，默认不提交到仓库。
-- 不要把真实密钥、Token、数据库或个人待办提交到公开仓库。
 
 ---
 
