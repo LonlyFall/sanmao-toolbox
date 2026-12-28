@@ -162,11 +162,41 @@ function regularBody(evidence, decision, place) {
   return out.join('');
 }
 
+/** 室内 / 一般事项：同样展示当天天气，并按决策附带可执行的提醒 */
+function indoorBody(evidence, decision, place, title) {
+  const facts = factList(evidence);
+  const out = [];
+  out.push('先按原计划安排「' + String(title || '这件事') + '」，把最关键的一步先做完。');
+  const daily = dailySummary(evidence);
+  if (daily) out.push('当天' + daily + '。');
+  else if (evidence.dataStatus === 'out_of_range') out.push(UNKNOWN_NOTES.out_of_range);
+  else if (evidence.dataStatus === 'tool_error') out.push(UNKNOWN_NOTES.tool_error);
+  else out.push('暂时拿不到天气数据，无法给出天气建议。');
+  if (VERDICT_PHRASES[decision.verdict]) out.push(VERDICT_PHRASES[decision.verdict] + '。');
+  const risks = (decision.risks || []).map((r) => RISK_PHRASES[r]).filter(Boolean);
+  if (risks.length) out.push(risks.join('，') + '。');
+  const actions = (decision.actions || []).filter((a) => a !== 'go_as_planned' && ACTION_PHRASES[a]);
+  if (actions.length) out.push(actions.map((a) => ACTION_PHRASES[a]).join('，') + '。');
+  if (daily && (decision.unknowns || []).indexOf('no_precip_prob') >= 0) out.push(UNKNOWN_NOTES.no_precip_prob);
+  if (place) out.push('地点：**' + place + '**。');
+  return out.join('');
+}
+
 function compactLines(evidence, decision, place, title) {
   const lines = [];
   if (evidence.mode !== 'outdoor') {
     lines.push('- 先按原计划安排「' + shortText(title, 12) + '」');
     lines.push('- 把最关键的一步先做完');
+    const daily = dailySummary(evidence);
+    if (daily) lines.push('- ' + daily);
+    else if (evidence.dataStatus === 'out_of_range') lines.push('- 天气超出可查范围');
+    else if (evidence.dataStatus === 'tool_error') lines.push('- 暂时拿不到天气数据');
+    else lines.push('- 暂时拿不到天气数据');
+    if (VERDICT_SHORT[decision.verdict]) lines.push('- ' + VERDICT_SHORT[decision.verdict]);
+    const extras = (decision.risks || []).map((r) => RISK_PHRASES[r]).filter(Boolean)
+      .concat((decision.actions || []).filter((a) => a !== 'go_as_planned' && ACTION_PHRASES[a]).map((a) => ACTION_PHRASES[a]));
+    if (extras.length) lines.push('- ' + extras.join(' · '));
+    if (daily && (decision.unknowns || []).indexOf('no_precip_prob') >= 0) lines.push('- 无降水概率数据');
     if (place) lines.push('- 地点：' + shortText(place, 14));
     return lines;
   }
@@ -221,11 +251,10 @@ export function renderDecision({ decision, evidence, resolver, tone, mode, title
         ? unknownSentences(evidence, decision, place).join('')
         : regularBody(evidence, decision, place));
   } else {
-    const base = '先按原计划安排「' + String(title || '这件事') + '」，把最关键的一步先做完。';
     if (compact) {
       body = compactLines(evidence, decision, place, title).join('\n');
     } else {
-      body = base + (place ? '地点：**' + place + '**。' : '');
+      body = indoorBody(evidence, decision, place, title);
     }
   }
   const content = renderAdvice({ tone, resolver, adviceText: body });
@@ -256,20 +285,24 @@ export function fallbackDecision(evidence) {
     unknowns: Array.from(new Set((evidence && evidence.requiredUnknowns) || [])),
     confidence: 0.5
   };
-  if (!evidence || evidence.mode !== 'outdoor') return base;
+  if (!evidence) return base;
+  const weatherIds = (evidence.facts || [])
+    .filter((f) => String(f.id || '').indexOf('weather.') === 0)
+    .slice(0, 4)
+    .map((f) => f.id);
+  // 室内/一般事项也引用天气事实（没有天气数据时为空），其余保持稳定兜底。
+  base.evidence_ids = weatherIds;
+  if (evidence.mode !== 'outdoor') return base;
   if (evidence.verdictMustBeUnknown) {
     base.verdict = 'unknown';
     base.actions = [];
+    base.evidence_ids = [];
     return base;
   }
   base.verdict = 'caution';
   if (evidence.need === 'hourly' && (evidence.focusSlotsAllowed || []).length) {
     base.focus_slots = [evidence.focusSlotsAllowed[0]];
   }
-  base.evidence_ids = (evidence.facts || [])
-    .filter((f) => String(f.id || '').indexOf('weather.') === 0)
-    .slice(0, 4)
-    .map((f) => f.id);
   return base;
 }
 

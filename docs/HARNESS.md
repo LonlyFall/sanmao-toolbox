@@ -51,7 +51,7 @@ client 不再走 `validateAdvice`。日期澄清仍复用 `clarifyText`，日期
   focusSlotsAllowed: ['16:00'],              // 按诉求时段（period）过滤后允许模型选的
   requiredUnknowns: ['no_precip_prob'],      // 模型必须原样写进 unknowns
   verdictMustBeUnknown: false,               // 是否有阻断性数据缺口
-  dataStatus: 'ok'                           // ok | missing | out_of_range | tool_error | no_weather_needed
+  dataStatus: 'ok'                           // ok | missing | out_of_range | tool_error
 }
 ```
 
@@ -62,6 +62,9 @@ client 不再走 `validateAdvice`。日期澄清仍复用 `clarifyText`，日期
 - 阻断性缺口：`no_hourly` / `no_slot_for_period` / `out_of_range` / `tool_error`。
   出现任一个时 client **不调用模型**，直接按确定性 unknown 渲染（同时把缺口告诉用户）。
 - 非阻断缺口：`no_precip_prob`（没有降水概率时不能谈降雨/带伞，但当天温度、天气仍可用）。
+- **天气必显（prompt 1.10.0 起）**：室内、室外都由代码预查天气并在正文展示；
+  室内只查 `daily` 当天概况、`focus_slots` 必须为 `[]`，天气缺失时 `verdictMustBeUnknown`
+  仍只对户外生效（室内照常给出安排，并如实说明天气暂不可查）。
 
 ## 4. Decision（模型输出 `todo-advice-v0.2`）
 
@@ -81,7 +84,7 @@ client 不再走 `validateAdvice`。日期澄清仍复用 `clarifyText`，日期
 - **没有 `advice_text`**（schema `additionalProperties: false`，validation 也拒绝额外字段）。
 - `verdict`：`suitable | caution | unsuitable | unknown`
 - `focus_slots`：只能从 `focus_slots_allowed` 里选，最多 2 个；daily / 室内必须 `[]`
-- `evidence_ids`：只能逐字引用 `facts` 的 id；户外非 unknown 至少引一条 `weather.*`
+- `evidence_ids`：只能逐字引用 `facts` 的 id；非 unknown 且 Evidence 里有 `weather.*` 事实时（室内外一致）至少引一条
 - `risks`：`rain | heat | cold | wind | sun`
 - `actions`：`go_as_planned | bring_umbrella | wear_more | change_time | avoid_outdoor | prepare_indoors`
 - `unknowns`：必须原样等于 `required_unknowns`（`no_hourly | no_slot_for_period | no_precip_prob | out_of_range | tool_error`）
@@ -96,7 +99,7 @@ client 不再走 `validateAdvice`。日期澄清仍复用 `clarifyText`，日期
 | `slot_not_allowed` | `focus_slots` 不在 `focus_slots_allowed` |
 | `unknown_mismatch` | `unknowns` 与 `required_unknowns` 不完全一致 |
 | `verdict_inconsistent` | `verdictMustBeUnknown` 却不是 unknown；unknown 时仍在 `risks`/`focus_slots` 给了内容 |
-| `evidence_missing` | 户外非 unknown 但没引用任何 `weather.*` fact |
+| `evidence_missing` | 非 unknown、Evidence 中有天气事实却没引用任何 `weather.*` fact |
 | `slot_required` | need=hourly、有可选时段却没选 `focus_slots` |
 | `risk_unsupported` | 声明了数据不支撑的风险 |
 | `action_unsupported` | 声明了数据不支撑的行动 |
@@ -115,7 +118,8 @@ client 不再走 `validateAdvice`。日期澄清仍复用 `clarifyText`，日期
 ## 5. Render（确定性正文）
 
 - 有 `focus_slots`：`**16:00** 21℃、降水概率 5%`，值只从对应 fact 取。
-- 否则用当天概况：天气、温度区间、风力、当天降水概率（有才写）。
+- 否则用当天概况：天气、温度区间、风力、当天降水概率（有才写）；室内/一般事项同样输出当天概况，
+  并按决策附加风险与行动提醒；天气缺失时写明「暂时拿不到天气数据」或「超出可查范围」。
 - 结论句来自 verdict 枚举；风险/行动来自枚举；没有数字来自模型。
 - 缺口显式写出：如「缺少降水概率数据，无法判断降雨情况。」
   时段无 hourly 时写出可查时段，并说「无法判断该时段是否适合」，再复述当天事实。
@@ -135,7 +139,7 @@ client 不再走 `validateAdvice`。日期澄清仍复用 `clarifyText`，日期
 
 ```powershell
 cd apps/random-alarm-toolbox
-node test\harness.test.mjs        # 65 项：证据/契约/校验/渲染/client 接线
+node test\harness.test.mjs        # 73 项：证据/契约/校验/渲染/client 接线（含室内天气）
 node test\syntax-check.mjs
 node test\advice.test.mjs         # 旧 v0.1 兼容测试仍全绿
 ```
@@ -152,7 +156,7 @@ node test\advice.test.mjs         # 旧 v0.1 兼容测试仍全绿
   时段改写（timeGuard）、schema 失败、降级、日期改写
 - 决策层：每条 advice 必须记录 `harness.version = todo-advice-v0.2`、合法 `verdict`、
   `unknowns` 与 `required_unknowns` 完全一致、阻断性缺口必须 `verdict=unknown`、
-  unknown 必须有原因、户外非 unknown 至少引用一条 `weather.*`、`fallback !== true`
+  unknown 必须有原因、非 unknown 且 Evidence 有天气事实时至少引用一条 `weather.*`、`fallback !== true`
 - 披露层：`no_precip_prob` 的文案必须出现「缺少降水概率数据 / 无法判断降雨」；
   `no_hourly` / `no_slot_for_period` 必须出现「逐小时数据」；`verdictMustBeUnknown` 必须出现「无法判断」
 - 澄清只允许固定歧义用例 #8「周末去露营」；其他用例被澄清即决策失败

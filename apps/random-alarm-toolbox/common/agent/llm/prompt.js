@@ -1,6 +1,8 @@
 /**
  * 智能待办的提示词与工具定义
  * ------------------------------------------------------------------
+ * v1.10.0（天气必显）：室内、室外都先查天气并展示；室内只用当天概况
+ *    （focus_slots 必须为 []），但仍要引用天气事实、可按数据给出风险与行动。
  * v1.9.0（harness）：模型只输出 todo-advice-v0.2「决策 JSON」，不写正文。
  *   - 日期、地点、天气由代码归一成 Evidence（facts + gaps + required_unknowns）；
  *   - 模型只选 verdict / focus_slots / evidence_ids / risks / actions / unknowns；
@@ -13,7 +15,7 @@
  * 这份文本是"冻结"的：改了就要升契约版本，并重跑验收。
  */
 
-export const PROMPT_VERSION = '1.9.0';
+export const PROMPT_VERSION = '1.10.0';
 
 const WEEK_SHORT = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 
@@ -31,7 +33,7 @@ export function buildDateTable(today, days = 3) {
 const SYSTEM_TEMPLATE = `你在一个中文待办 App 里，负责为一条待办做出「决策」。你不写正文，正文由代码按你的决策和系统证据生成。
 
 今天是 {{today}}（{{weekday}}），用户在 {{city}}，时区 {{tz}}。
-日期与天气由系统查好，写在后面的「系统证据 Evidence」里。你看不到证据之外的数据。
+日期与天气由系统查好（室内、室外都会查），写在后面的「系统证据 Evidence」里。你看不到证据之外的数据。
 
 规则：
 1. 只能引用 Evidence 的 facts 里出现的事实与 id；不得编造数值、日期、时刻、天气描述。
@@ -41,14 +43,14 @@ const SYSTEM_TEMPLATE = `你在一个中文待办 App 里，负责为一条待�
 3. unknowns 必须原样等于 Evidence 里的 required_unknowns（可能为空数组 []）；不要多写、少写或改写。
 4. focus_slots 只能从 focus_slots_allowed 里原样挑；daily 待办、室内待办必须为 []。
    当 focus_slots_allowed 非空且 verdict 不是 unknown 时，至少选一个（最多两个）。verdict 为 unknown 时 focus_slots 必须是 []。
-5. evidence_ids 必须逐字复制 facts 里的 id；verdict 不是 unknown 的户外/出行待办，至少引用一条 weather.* 的事实。不得引用不存在的 id。
+5. evidence_ids 必须逐字复制 facts 里的 id；verdict 不是 unknown 且 Evidence 里有 weather.* 事实时，无论室内还是室外，至少引用一条 weather.* 的事实。不得引用不存在的 id。
 6. risks 只能从枚举中选，并且必须有数据支撑：
    - rain：所选时段/当天的降水概率 ≥ 30%；
    - heat：最高温 ≥ 30℃；cold：最低温 ≤ 10℃；
    - wind：风力 ≥ 5 级；sun：白天天气含「晴」。
    没有对应数据时不要选。
 7. actions 只能从枚举中选：go_as_planned、bring_umbrella（需 rain 的支撑）、wear_more（最低温 ≤ 18℃）、change_time（至少有两个可查时段）、avoid_outdoor / prepare_indoors（需有天气数据）。
-8. 室内或一般事项（mode 不是 outdoor）：verdict="suitable"，focus_slots=[]，evidence_ids=[]，risks=[]，actions=["go_as_planned"]，unknowns=[]。
+8. 室内或一般事项（mode 不是 outdoor）：focus_slots 必须为 []；系统同样代查当天天气，verdict 按天气给 "suitable"/"caution"（确实无法判断天气时可用 "unknown"），evidence_ids 在存在 weather.* 事实时至少引用一条，risks、actions 按规则 6、7 依据当天数据选择，unknowns 仍必须原样等于 required_unknowns。
 9. 只输出一个 JSON 对象，不要代码块、不要 JSON 以外的文字。字段固定：
    - schema_version："todo-advice-v0.2"
    - verdict："suitable" | "caution" | "unsuitable" | "unknown"

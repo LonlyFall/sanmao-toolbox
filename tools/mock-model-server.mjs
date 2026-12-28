@@ -202,7 +202,7 @@ function decisionFromMessages(messages, payload) {
     resolver: { resolved_date: resolved, resolved_period: pm ? pm[1] : 'unspecified', today },
     plan,
     payloads: payload && payload.ok ? [payload] : [],
-    toolError: plan.mode === 'outdoor' && !!payload && payload.ok === false
+    toolError: !!payload && payload.ok === false
   });
   const decision = {
     schema_version: DECISION_SCHEMA_VERSION,
@@ -214,14 +214,13 @@ function decisionFromMessages(messages, payload) {
     unknowns: evidence.requiredUnknowns.slice(),
     confidence: 0.9
   };
-  if (plan.mode !== 'outdoor') return decision;
   if (evidence.verdictMustBeUnknown) {
     decision.verdict = 'unknown';
     decision.actions = [];
     return decision;
   }
   const weatherFacts = evidence.facts.filter((f) => String(f.id || '').indexOf('weather.') === 0);
-  if (evidence.need === 'hourly' && evidence.focusSlotsAllowed.length) {
+  if (plan.mode === 'outdoor' && evidence.need === 'hourly' && evidence.focusSlotsAllowed.length) {
     const slot = evidence.focusSlotsAllowed[0];
     decision.focus_slots = [slot];
     const picked = weatherFacts.filter((f) => f.id.indexOf('.hourly.' + slot + '.') >= 0).slice(0, 4);

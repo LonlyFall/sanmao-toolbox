@@ -86,7 +86,7 @@ check('超出三天：required_unknowns=[out_of_range]', JSON.stringify(outRange
 /* ---------------- 输出规范 / 校验 ---------------- */
 
 console.log('\n[2] 决策契约与校验');
-check('契约版本 todo-advice-v0.2', DECISION_SCHEMA_VERSION === 'todo-advice-v0.2' && PROMPT_VERSION === '1.9.0');
+check('契约版本 todo-advice-v0.2', DECISION_SCHEMA_VERSION === 'todo-advice-v0.2' && PROMPT_VERSION === '1.10.0');
 check('schema 名称 + strict + 无 advice_text 字段', DECISION_SCHEMA.name === 'todo_advice_decision' && DECISION_SCHEMA.strict === true && !('advice_text' in DECISION_SCHEMA.schema.properties));
 check('枚举与 prompt 对齐', VERDICTS.length === 4 && RISKS.length === 5 && ACTIONS.length === 6 && UNKNOWN_REASONS.length === 5);
 
@@ -186,14 +186,29 @@ const compactRender = renderDecision({
 });
 check('简洁模式：换行分点，每行以「- 」开头', /\n- /.test(compactRender.content) && compactRender.content.indexOf('- 适合按原计划进行') >= 0, compactRender.content);
 
-const indoor = make('写作业', null, { place: '图书馆三楼' });
+const indoor = make('写作业', 'daily', { place: '图书馆三楼' });
 const indoorDecision = fallbackDecision(indoor.evidence);
 const indoorRender = renderDecision({
   decision: indoorDecision, evidence: indoor.evidence, resolver: indoor.resolution,
   tone: 'A', mode: 'daily', title: indoor.title
 });
 check('室内：确定性文案包含标题与地点', indoorRender.content.indexOf('写作业') >= 0 && indoorRender.content.indexOf('图书馆三楼') >= 0, indoorRender.content);
-check('室内：dataStatus=no_weather_needed', indoorRender.dataStatus === 'no_weather_needed', indoorRender.dataStatus);
+check('室内：dataStatus=ok（天气已提供）', indoorRender.dataStatus === 'ok', indoorRender.dataStatus);
+check('室内：正文展示当天天气', indoorRender.content.indexOf('14–21℃') >= 0 && indoorRender.content.indexOf('晴转多云') >= 0, indoorRender.content);
+check('室内：兜底决策引用天气事实并通过校验', indoorDecision.evidence_ids.some((id) => id.indexOf('weather.') === 0), indoorDecision.evidence_ids);
+
+const indoorToolErr = make('写作业', null, { toolError: true });
+check('室内查天气失败：不强制 unknown，记录 tool_error', indoorToolErr.evidence.requiredUnknowns.indexOf('tool_error') >= 0 && indoorToolErr.evidence.verdictMustBeUnknown === false && indoorToolErr.evidence.dataStatus === 'tool_error', indoorToolErr.evidence);
+const indoorErrRender = renderDecision({
+  decision: fallbackDecision(indoorToolErr.evidence), evidence: indoorToolErr.evidence,
+  resolver: indoorToolErr.resolution, tone: 'A', mode: 'daily', title: indoorToolErr.title
+});
+check('室内查天气失败：正文如实说明拿不到天气', indoorErrRender.content.indexOf('暂时拿不到天气数据') >= 0 && indoorErrRender.content.indexOf('写作业') >= 0, indoorErrRender.content);
+const indoorCompact = renderDecision({
+  decision: indoorDecision, evidence: indoor.evidence, resolver: indoor.resolution,
+  tone: 'A', mode: 'compact', title: indoor.title
+});
+check('室内简洁模式也展示天气', indoorCompact.content.indexOf('14–21℃') >= 0 && /\n- /.test(indoorCompact.content), indoorCompact.content);
 
 for (const [name, ctx] of [['hourly', hourly], ['daily', daily], ['morning', morningRun], ['toolError', toolErr], ['outOfRange', outRange], ['indoor', indoor]]) {
   const dec = fallbackDecision(ctx.evidence);
@@ -280,6 +295,38 @@ function completion(content) {
   const r = await agent.suggest({ title: '明天记得去跑步' }, { mode: 'daily' });
   check('client：旧版自由文本响应 → schema_invalid 兜底', r.ok === true && r.trace.degraded === 'schema_invalid' && r.trace.fallback === true, r.trace);
   check('client：旧版自由文本内容不会进入正文', r.content.indexOf('早上更凉爽') < 0, r.content);
+}
+
+// 室内待办：同样预查天气并展示
+{
+  let capturedBody = null;
+  let weatherCalls = 0;
+  const indoorModelDecision = {
+    schema_version: DECISION_SCHEMA_VERSION,
+    verdict: 'suitable',
+    focus_slots: [],
+    evidence_ids: ['weather.2026-12-10.daily.condition_day'],
+    risks: [],
+    actions: ['go_as_planned'],
+    unknowns: ['no_precip_prob'],
+    confidence: 0.8
+  };
+  const agent = createAgent({
+    modelBase: 'http://fake-model', gatewayBase: 'http://fake-gw', city: CITY,
+    modelName: 'qwen-test', today: TODAY, weekday: '星期四', tone: 'A',
+    postJSON: async (url, body) => {
+      if (url.endsWith('/tools/get_weather')) {
+        weatherCalls += 1;
+        return fixtureFor(CITY, '2026-12-10', 'daily');
+      }
+      capturedBody = body;
+      return completion(indoorModelDecision);
+    }
+  });
+  const r = await agent.suggest({ title: '写作业' }, { mode: 'daily' });
+  check('室内 client：预查天气 1 次', weatherCalls === 1 && r.trace.toolCalls.length === 1 && r.trace.toolCalls[0].name === 'get_weather', { weatherCalls, toolCalls: r.trace.toolCalls });
+  check('室内 client：系统消息含室内天气事实', !!capturedBody && capturedBody.messages[0].content.indexOf('weather.2026-12-10.daily.condition_day') >= 0, capturedBody && capturedBody.messages[0].content.slice(-300));
+  check('室内 client：正文含当天天气且校验通过', r.ok === true && r.trace.degraded === '' && r.content.indexOf('14–21℃') >= 0 && r.content.indexOf('写作业') >= 0, { trace: r.trace, content: r.content });
 }
 
 console.log('');

@@ -1,6 +1,6 @@
 /**
  * 旧版自由文本提示词（v0.1 / prompt 1.8.2），仅保留给 tools/contract-test.mjs 做历史对照。
- * 当前 App 建议链路使用 prompt.js（harness v0.2 / prompt 1.9.0），不要从这里 import。
+ * 当前 App 建议链路使用 prompt.js（harness v0.2 / prompt 1.10.0），不要从这里 import。
  *
  * 智能待办的提示词与工具定义（契约 v1.8.0）
  * ------------------------------------------------------------------

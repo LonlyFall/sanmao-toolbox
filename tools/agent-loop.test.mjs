@@ -84,12 +84,12 @@ check('日期换算正确', r1.trace.toolCalls[0].args.date === addDays(TODAY, 1
 check('跑步使用 hourly', r1.trace.toolCalls[0].args.need === 'hourly', r1.trace.toolCalls[0].args);
 check('回答含具体时段', /\d{1,2}:\d{2}/.test(r1.content), r1.content);
 
-// 2. 不需要天气：一轮直出
+// 2. 室内也查天气并展示，但只查当天概况
 const r2 = await agent.suggest({ title: '下午三点开会，准备材料' });
 check('室内待办分类为 indoor', r2.trace.classification.mode === 'indoor', r2.trace.classification);
 check('室内待办一轮结束', r2.ok && r2.trace.rounds === 1, r2.trace);
-check('室内待办没有工具调用', r2.trace.toolCalls.length === 0, r2.trace.toolCalls);
-check('室内回答不涉及天气数值', !/(℃|°C|％|%)/.test(r2.content), r2.content);
+check('室内待办也调用 get_weather 查当天', r2.trace.toolCalls.length === 1 && r2.trace.toolCalls[0].name === 'get_weather' && r2.trace.toolCalls[0].args.need === 'daily', r2.trace.toolCalls);
+check('室内回答展示天气信息', r2.content.indexOf('℃') >= 0 && r2.content.indexOf('开会') >= 0, r2.content);
 
 // 3. 工具网关挂掉：错误要回填给模型，流程不能崩
 const brokenAgent = makeAgent({ gatewayBase: 'http://127.0.0.1:7999' });
@@ -111,4 +111,3 @@ check('后天换算正确', r5.trace.toolCalls[0].args.date === addDays(TODAY, 2
 console.log('');
 console.log(`PASS ${pass}   FAIL ${fail}`);
 process.exit(fail ? 1 : 0);
-

@@ -154,9 +154,13 @@ export function validateDecision({ decision, evidence, plan } = {}) {
     if (!decision.unknowns.length) return fail('verdict_inconsistent');
     if (decision.risks.length) return fail('verdict_inconsistent');
     if (decision.focus_slots.length) return fail('verdict_inconsistent');
-  } else if (evidence.mode === 'outdoor') {
-    if (!decision.evidence_ids.some((id) => id.indexOf('weather.') === 0)) return fail('evidence_missing');
-    if (evidence.need === 'hourly' && allowedSlots.size > 0 && decision.focus_slots.length === 0) {
+  } else {
+    // 室内外都会展示天气：只要 Evidence 里有天气事实，非 unknown 决策就必须引用至少一条。
+    const hasWeatherFacts = (evidence.facts || []).some((f) => String(f.id || '').indexOf('weather.') === 0);
+    if (hasWeatherFacts && !decision.evidence_ids.some((id) => id.indexOf('weather.') === 0)) {
+      return fail('evidence_missing');
+    }
+    if (evidence.mode === 'outdoor' && evidence.need === 'hourly' && allowedSlots.size > 0 && decision.focus_slots.length === 0) {
       return fail('slot_required');
     }
   }

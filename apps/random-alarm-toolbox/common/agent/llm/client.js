@@ -3,7 +3,7 @@
  * ------------------------------------------------------------------
  * 代码主导：
  *   1) classifyTodo 判断室内/户外；resolveTodoDate 算日期；
- *   2) 户外由代码先查天气（不交给模型决定是否查）；
+ *   2) 所有待办都由代码先查天气（室内只查当天概况，户外按需逐小时）；
  *   3) buildEvidence 把日期/地点/天气归一成 facts + gaps + required_unknowns；
  *   4) 模型只输出 todo-advice-v0.2「决策」JSON（没有 advice_text）；
  *   5) validateDecision 校验引用/时段/结论/风险/行动，失败走确定性兜底；
@@ -235,13 +235,11 @@ export function createAgent(options) {
     // 日期歧义（周末/过两天）：先查可查的候选日天气，再给澄清问句
     if (resolution.ambiguous) {
       const payloads = [];
-      if (plan.mode === 'outdoor') {
-        const latest = addDays(today, 2);
-        for (const d of resolution.candidates || []) {
-          if (d >= today && d <= latest) {
-            const { payload } = await prefetch(plan, d, plan.need, trace);
-            if (payload && payload.ok) payloads.push(payload);
-          }
+      const latest = addDays(today, 2);
+      for (const d of resolution.candidates || []) {
+        if (d >= today && d <= latest) {
+          const { payload } = await prefetch(plan, d, plan.mode === 'outdoor' ? plan.need : 'daily', trace);
+          if (payload && payload.ok) payloads.push(payload);
         }
       }
       trace.rounds = 0;
@@ -256,22 +254,20 @@ export function createAgent(options) {
       };
     }
 
-    // 户外：代码先查天气，模型不碰工具
+    // 室内外都由代码先查天气，模型不碰工具；室内只需要当天概况
     const payloads = [];
     let toolError = false;
     let outOfRange = false;
     let prefetched = null;
 
-    if (plan.mode === 'outdoor') {
-      const date = resolution.resolved_date;
-      const latest = addDays(today, 2);
-      if (date && date >= today && date <= latest) {
-        prefetched = await prefetch(plan, date, plan.need, trace);
-        if (prefetched.payload && prefetched.payload.ok) payloads.push(prefetched.payload);
-        else toolError = true;
-      } else {
-        outOfRange = true;
-      }
+    const date = resolution.resolved_date;
+    const latest = addDays(today, 2);
+    if (date && date >= today && date <= latest) {
+      prefetched = await prefetch(plan, date, plan.mode === 'outdoor' ? plan.need : 'daily', trace);
+      if (prefetched.payload && prefetched.payload.ok) payloads.push(prefetched.payload);
+      else toolError = true;
+    } else {
+      outOfRange = true;
     }
 
     // harness 证据层：所有信息在这里归一成 facts + gaps，模型只读不取
@@ -324,16 +320,13 @@ export function createAgent(options) {
     }
 
     const notes = [];
-    if (plan.mode === 'indoor') {
-      notes.push('系统判断：室内事项，本次没有天气数据。按规则 8 输出决策。');
-    } else if (plan.mode === 'outdoor') {
-      if (payloads.length) {
-        notes.push('系统已代查天气，事实见 Evidence；只能引用其中的 fact id。');
-      } else if (toolError) {
-        notes.push('系统尝试查询天气但失败了；只能按 Evidence 输出决策。');
-      } else {
-        notes.push('待办日期超出可查的三天范围；只能按 Evidence 输出决策。');
-      }
+    if (payloads.length) {
+      notes.push('系统已代查天气（室内和室外都会查），事实见 Evidence；只能引用其中的 fact id。');
+      if (plan.mode !== 'outdoor') notes.push('室内/一般事项只需要当天概况，focus_slots 必须为 []，但正文同样会展示天气。');
+    } else if (toolError) {
+      notes.push('系统尝试查询天气但失败了；只能按 Evidence 输出决策，正文会如实说明天气暂不可查。');
+    } else {
+      notes.push('待办日期超出可查的三天范围；只能按 Evidence 输出决策，正文会如实说明天气暂不可查。');
     }
 
     const evidenceText = buildEvidencePrompt(evidence);

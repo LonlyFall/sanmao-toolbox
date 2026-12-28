@@ -97,7 +97,7 @@ function addFact(facts, id, value, opts = {}) {
  * @param {object} ctx.plan      classifyTodo 的返回值（含 mode / need）
  * @param {object[]} ctx.payloads 工具网关的成功天气 payload
  * @param {string} [ctx.place]   用户填写/选中的地点
- * @param {boolean} [ctx.toolError]  户外待办查天气失败
+ * @param {boolean} [ctx.toolError]  查天气失败（室内外都会查）
  * @param {boolean} [ctx.outOfRange] 待办日期超出可查三天
  * @returns {object} evidence
  */
@@ -183,40 +183,38 @@ export function buildEvidence({
   const focusSlotsAllowed = isHourly ? slotsForPeriod(allowedSlots, period) : [];
 
   // ---- 数据缺口（由代码判断，模型只负责原样列出）----
+  // 室内外都会有机会展示天气，所以 weather 的缺口都记录；但室内事项
+  // 本身不依赖天气，verdict 不因天气缺失被强制判 unknown。
   const requiredUnknowns = [];
-  if (mode === 'outdoor') {
-    if (outOfRange) {
-      requiredUnknowns.push('out_of_range');
-      addGap(gaps, 'weather', 'out_of_range');
-    } else if (toolError) {
-      requiredUnknowns.push('tool_error');
-      addGap(gaps, 'weather', 'tool_error');
-    } else {
-      if (isHourly && allowedSlots.length === 0) {
-        requiredUnknowns.push('no_hourly');
-        addGap(gaps, 'weather.hourly', 'no_hourly');
-      } else if (isHourly && periodSpecific && focusSlotsAllowed.length === 0) {
-        requiredUnknowns.push('no_slot_for_period');
-        addGap(gaps, `weather.hourly.${period}`, 'no_slot_for_period');
-      }
-      const hasPrecip = facts.some((f) => f.id.endsWith('.precip_prob') && isNum(f.value));
-      if (!hasPrecip) {
-        requiredUnknowns.push('no_precip_prob');
-        addGap(gaps, 'weather.precip_prob', 'no_precip_prob');
-      }
+  if (outOfRange) {
+    requiredUnknowns.push('out_of_range');
+    addGap(gaps, 'weather', 'out_of_range');
+  } else if (toolError) {
+    requiredUnknowns.push('tool_error');
+    addGap(gaps, 'weather', 'tool_error');
+  } else {
+    if (isHourly && allowedSlots.length === 0) {
+      requiredUnknowns.push('no_hourly');
+      addGap(gaps, 'weather.hourly', 'no_hourly');
+    } else if (isHourly && periodSpecific && focusSlotsAllowed.length === 0) {
+      requiredUnknowns.push('no_slot_for_period');
+      addGap(gaps, `weather.hourly.${period}`, 'no_slot_for_period');
+    }
+    const hasPrecip = facts.some((f) => f.id.endsWith('.precip_prob') && isNum(f.value));
+    if (!hasPrecip) {
+      requiredUnknowns.push('no_precip_prob');
+      addGap(gaps, 'weather.precip_prob', 'no_precip_prob');
     }
   }
 
-  const verdictMustBeUnknown = requiredUnknowns.some((r) => BLOCKING_UNKNOWNS.indexOf(r) >= 0);
+  const verdictMustBeUnknown = mode === 'outdoor' && requiredUnknowns.some((r) => BLOCKING_UNKNOWNS.indexOf(r) >= 0);
 
-  let dataStatus = 'no_weather_needed';
-  if (mode === 'outdoor') {
-    if (outOfRange) dataStatus = 'out_of_range';
-    else if (toolError) dataStatus = 'tool_error';
-    else if (!okPayloads.length) dataStatus = 'missing';
-    else if (requiredUnknowns.some((r) => BLOCKING_UNKNOWNS.indexOf(r) >= 0)) dataStatus = 'missing';
-    else dataStatus = 'ok';
-  }
+  let dataStatus = 'missing';
+  if (outOfRange) dataStatus = 'out_of_range';
+  else if (toolError) dataStatus = 'tool_error';
+  else if (!okPayloads.length) dataStatus = 'missing';
+  else if (requiredUnknowns.some((r) => BLOCKING_UNKNOWNS.indexOf(r) >= 0)) dataStatus = 'missing';
+  else dataStatus = 'ok';
 
   return {
     date: resolvedDate,
