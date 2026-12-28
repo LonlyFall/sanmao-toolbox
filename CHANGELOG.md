@@ -17,6 +17,8 @@
 - 移动 App 保留 `apps/random-alarm-toolbox` 不动（运行源码未改）；移除旧 `tools/` 下的 Node 业务网关、用户库、知识库、解析、旧建表与旧测试脚手架，以及 `apps/pc-toolbox`、`data/users.db`、1235 TCP 转发
 - 新增 `backend/run.ps1` 一键打包/部署/启动；`backend/README.md`、`frontend/pc-web/README.md`、`backend/tool-gateway/README.md` 更新架构与启动说明
 - 验证：Java HTTP 联调全通过；Puppeteer 真浏览器 E2E 全通过（0 控制台错误 / 0 异常 HTTP 响应）；移动端经 7801 转发的登录/词典/知识库/解析/天气/附近场所兼容测试全通过
+- 知识库向量检索补齐：上传按 32 段/批调用 `/v1/embeddings`，Float32 小端 BLOB 存 `kb_chunk.embedding`，检索用余弦相似度（`mode:"vector"`）；向量模型不可用/片段无向量时按片段回退关键词；知识库列表返回 `embed` 标记；支持 768 维本地 `text-embedding-nomic-embed-text-v1.5`
+- 修复长段落切片末尾反复产生递减碎片的问题（现在到达段落末尾立即停止）；设置页与 `app_settings` 新增 `embedBase`/`embedModel`，环境变量 `MMBOX_EMBED_BASE`/`MMBOX_EMBED_MODEL`（兼容旧 `EMBED_BASE`/`EMBED_MODEL`）；WAR 不再打包 `README.md`
 
 ### 新增
 

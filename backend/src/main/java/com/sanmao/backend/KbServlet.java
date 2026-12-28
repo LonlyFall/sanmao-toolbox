@@ -19,7 +19,7 @@ public class KbServlet extends BaseServlet {
                 Map<String, Object> r = App.kb().list(userId);
                 ObjectNode out = Json.ok();
                 out.set("documents", Json.MAPPER.valueToTree(r.get("documents")));
-                out.put("embed", false);
+                out.put("embed", Boolean.TRUE.equals(r.get("embed")));
                 send(resp, 200, out);
                 return;
             }

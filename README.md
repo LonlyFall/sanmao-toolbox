@@ -7,7 +7,7 @@
 
 - **随机闹钟**：在指定时间窗口内按可配置策略随机定时响铃，界面不直接显示抽中的时刻。
 - **智能待办**：结合本地 OpenAI 兼容大模型与天气数据生成可执行建议；待办、建议、统计保存在后端 SQLite；模型与密钥不离开局域网。
-- **用户与知识库**：SQLite 保存账号、会话、地点词典、待办和用户隔离的文档切片，支持关键词检索。
+- **用户与知识库**：SQLite 保存账号、会话、地点词典、待办和用户隔离的文档切片；知识库支持**向量检索 + 关键词回退**（embedding 模型默认 `text-embedding-nomic-embed-text-v1.5`）。
 - **架构**：Java Servlet 6.1（Tomcat 11）负责全部业务数据/逻辑；Node 只保留天气/附近场所工具网关，并把移动端旧业务路径透明转发给 Java。
 
 > 版本号与更新记录见 [CHANGELOG.md](CHANGELOG.md)。
@@ -56,7 +56,13 @@ PC 浏览器 ──/sanmao/api/*──▶ Java Servlet（Tomcat 11）──▶ S
 
 ### 启动后端与 PC Web
 
-1. 启动模型服务（例如打开 LM Studio，加载 `qwen3.5-9b` 并开启本地服务器 1234）。
+1. 启动模型服务（例如打开 LM Studio，开启本地服务器 1234，并加载对话模型 `qwen3.5-9b`、向量模型 `text-embedding-nomic-embed-text-v1.5`；向量模型未加载时知识库自动回退关键词检索）：
+
+```powershell
+lms server start --port 1234
+lms load qwen3.5-9b --identifier qwen3.5-9b -y
+lms load text-embedding-nomic-embed-text-v1.5 --identifier text-embedding-nomic-embed-text-v1.5 -y
+```
 2. 按需配置工具网关密钥：复制 `backend/tool-gateway/env.local.example` 为 `env.local` 并填入
    `QWEATHER_KEY` / `AMAP_KEY` 等（可选；无 Key 时天气走免注册的 Open-Meteo）。
 3. 在仓库根目录运行：
@@ -97,9 +103,9 @@ powershell -File apps/random-alarm-toolbox/packaging/build-apk.ps1
 ## 数据与安全
 
 - 数据库：`database/users.db`（`database/*.db*` 已 gitignore），建表脚本：[database/schema.sql](database/schema.sql)。
-- 全部业务数据按 `user_id` 隔离；密码为 scrypt（与旧 Node 账号兼容），会话只保存 token 的 SHA-256。
+- 后端中的业务数据按 `user_id` 隔离；密码为 scrypt（与旧 Node 账号兼容），会话只保存 token 的 SHA-256。
 - 密钥只在 `backend/tool-gateway/env.local`（已 gitignore）；前端不保存任何 API Key。
-- 移动与 PC 的 `localStorage` 只保存登录 token 与用户缓存，不再保存业务数据（PC Web 新前端只缓存登录态）。
+- PC Web 的 `localStorage` 只缓存登录 token 与用户信息；移动 App 仍保留其本地待办与缓存（本次未迁移移动端）。
 - 历史 Node 网关、用户库、知识库、解析服务及旧建表脚本已移除；旧 PC 静态服务与 1235 转发也不再需要。
 
 ## 后端接口概览
@@ -110,7 +116,7 @@ Java 后端上下文为 `/sanmao`，例如 `POST http://127.0.0.1:8080/sanmao/ap
 | --- | --- |
 | 账号 | `POST /api/register`、`POST /api/login`、`POST /api/logout`、`GET /api/me` |
 | 地点词典 | `GET /api/lexicon`、`POST /api/lexicon/entries`、`PUT /api/lexicon/entries/{id}`、`DELETE /api/lexicon/entries/{id}`；旧 `/api/aliases` 兼容 |
-| 知识库 | `GET/POST /api/kb/documents`、`POST /api/kb/search`、`DELETE /api/kb/documents/{id}` |
+| 知识库 | `GET/POST /api/kb/documents`、`POST /api/kb/search`、`DELETE /api/kb/documents/{id}`；上传生成向量、检索用余弦，失败回退关键词 |
 | 待办 | `GET/POST /api/todos`、`GET/PUT/DELETE /api/todos/{id}`、`POST /api/todos/{id}/toggle`、`POST /api/todos/{id}/advice`、`POST/DELETE /api/todos/demo` |
 | 统计 | `GET /api/stats` |
 | 一句话建单 | `POST /api/parse`；移动兼容 `POST /v1/todo/parse` |
@@ -123,6 +129,7 @@ Java 后端上下文为 `/sanmao`，例如 `POST http://127.0.0.1:8080/sanmao/ap
 ## 验收与测试
 
 - Java 后端 HTTP 联调（账号、待办、建议、统计、解析、词典、知识库、设置、示例数据）已通过。
+- 知识库向量检索专项已通过（真实 embedding 模型 768 维）：1/3/40 段文档向量化、语义命中、`embedModel` 关闭与 embedding 服务不可达时回退关键词、跨用户隔离、7801 代理向量检索。
 - Puppeteer 真实浏览器 E2E（PC Web）已通过：加载、设置自检、登录、待办新建/建议/换一条/完成/删除、一句话建单、
   统计、刷新持久化、词典 CRUD、知识库上传/检索/删除、退出登录；控制台错误与异常 HTTP 响应均为 0。
 - 移动端旧配置（7801 网关）兼容测试已通过：登录、`/api/me`、词典、知识库、解析、天气、附近场所鉴权。
@@ -146,6 +153,7 @@ node apps/random-alarm-toolbox/test/syntax-check.mjs
 ## 相关文档
 
 - [后端说明（构建 / 接口 / 配置 / 兼容）](backend/README.md)
+- [架构与目录详情](docs/ARCHITECTURE.md)
 - [PC Web 说明](frontend/pc-web/README.md)
 - [工具网关说明](backend/tool-gateway/README.md)
 - [开发手册（构建 / 测试 / 发版）](docs/DEVELOPMENT.md)

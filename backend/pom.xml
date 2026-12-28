@@ -58,6 +58,8 @@
           <failOnMissingWebXml>false</failOnMissingWebXml>
           <!-- PC Web 源码在 frontend/pc-web，构建时直接打进 WAR，不复制源码 -->
           <warSourceDirectory>${project.basedir}/../frontend/pc-web</warSourceDirectory>
+          <!-- 说明文档不随 Web 应用暴露 -->
+          <packagingExcludes>README.md</packagingExcludes>
         </configuration>
       </plugin>
     </plugins>

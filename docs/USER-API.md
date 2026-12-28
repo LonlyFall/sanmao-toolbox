@@ -81,14 +81,16 @@ app_settings   key, value, updated_at
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/kb/documents` | 文档列表 `{documents:[{id,title,source,created_at,chunks}], embed:false}` |
-| POST | `/api/kb/documents` | `{title, text, source?}`；自动按 300 字/50 字重叠切片 |
-| POST | `/api/kb/search` | `{query, topK?}`，返回 `{mode:"keyword", hits:[{id,docId,title,seq,text,score,mode}]}` |
+| GET | `/api/kb/documents` | 文档列表 `{documents:[{id,title,source,created_at,chunks}], embed:true/false}`；`embed` 表示当前是否启用向量模型 |
+| POST | `/api/kb/documents` | `{title, text, source?}`；自动按 300 字/50 字重叠切片，按批（32 段/批）生成 embedding；返回 `{doc:{id,chunks,embedded}}` |
+| POST | `/api/kb/search` | `{query, topK?}`，返回 `{mode:"vector"|"keyword", hits:[{id,docId,title,seq,text,score,mode}]}` |
 | DELETE | `/api/kb/documents/{id}` | 删除文档及其片段 |
 
 - 只接受纯文本（`.txt`/`.md` 内容）；单次正文上限 64KB，标题上限 100 字。
-- **当前 Java 实现为关键词检索**（中文二元词 + 英文/数字词重合度）：旧 Node 版的可选向量检索暂未迁移，响应中 `embed:false`、`mode:"keyword"`。
-- 切片、检索都先按 `user_id` 过滤，查询永远只在自己的文档里。
+- **向量检索**：配置了 `embedModel` 时，上传的每段文本调用 `POST {embedBase}/v1/embeddings` 生成向量，以 Float32 小端 BLOB 存入 `kb_chunk.embedding`（当前模型 768 维，每条约 3072 字节）；检索时把 query 也向量化，按余弦相似度排序并返回 `mode:"vector"`。
+- **关键词回退**：当 `embedModel` 为空、embedding 服务未加载/超时/返回异常，或某片段没有向量（旧数据、向量关闭时上传的文档）时，自动回退中文二元词 + 英文/数字词重合度检索（`mode:"keyword"`）。上传仍会成功，`embedded` 为实际生成向量的段数。
+- 切片、检索都先按 `user_id` 过滤，查询永远只在自己的文档里；跨用户向量不参与排序。
+- 目前的 embedding 模型是 `text-embedding-nomic-embed-text-v1.5`（LM Studio 本地加载）；中文短查询的语义区分度受模型本身限制，可替换为 `bge-m3` 等更强的模型（改 PC Web「连接与账号」或环境变量即可）。
 
 ### 待办与统计（/api/todos、/api/stats）
 
@@ -137,8 +139,8 @@ app_settings   key, value, updated_at
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/settings` | 返回 `{modelBase, modelName, gatewayBase, city}` |
-| PUT | `/api/settings` | 保存上述设置到 `app_settings`（无需登录） |
+| GET | `/api/settings` | 返回 `{modelBase, modelName, gatewayBase, city, embedBase, embedModel}` |
+| PUT | `/api/settings` | 保存上述设置到 `app_settings`（无需登录）；`embedBase` 留空沿用 `modelBase`，`embedModel` 留空关闭向量检索 |
 | POST | `/api/self-check` | 探测模型 `/v1/models` 与工具网关 `/health`，返回 `{ok, model, gateway, advice, headline}` |
 
 ---
@@ -168,6 +170,7 @@ app_settings   key, value, updated_at
 - 一句话解析（真实模型）
 - 词典新增/修改/删除（含版本）
 - 知识库上传/列表/检索/删除
+- 向量专项：1/3/40 段文档 embedding（40 段分两批）、语义查询 `mode:"vector"` 与余弦排序、`embedModel=""` 和 embedding 地址不可达时回退关键词、跨用户隔离、数据库 BLOB 长度 3072 字节、7801 代理向量检索
 - 移动端旧配置经 7801 转发：登录、`/api/me`、词典、知识库、解析、天气、附近场所鉴权
 
 重复验证请按 [backend/README.md](../backend/README.md) 启动后自行调用接口；

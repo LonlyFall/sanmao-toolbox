@@ -18,6 +18,9 @@
 
 启动：在仓库根目录运行 `powershell -ExecutionPolicy Bypass -File backend\run.ps1`（详见 [backend/README.md](../backend/README.md)）。
 PC Web：<http://127.0.0.1:8080/sanmao/>；工具网关：`http://127.0.0.1:7801`；数据库：`database/users.db`。
+知识库向量检索：默认用 LM Studio 的 `text-embedding-nomic-embed-text-v1.5`（768 维 Float32 BLOB，余弦排序，失败回退关键词）；
+可用 PC Web「连接与账号」的向量模型地址/模型名，或环境变量 `MMBOX_EMBED_BASE` / `MMBOX_EMBED_MODEL`（兼容 `EMBED_BASE` / `EMBED_MODEL`）配置。
+更完整的架构与目录说明见 [ARCHITECTURE.md](ARCHITECTURE.md)。
 旧 `apps/pc-toolbox/`、`tools/tool-gateway.mjs`、`tools/user-store.mjs`、`tools/kb.mjs`、`tools/todo-parse.mjs`、`data/users.db`
 均已删除/迁移，历史提交仍可在 git 中查看。
 

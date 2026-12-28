@@ -43,7 +43,7 @@ const TODO_ERROR_TEXT = {
 };
 
 function defaultSettings() {
-  return { modelBase: 'http://127.0.0.1:1234', modelName: 'qwen3.5-9b', gatewayBase: 'http://127.0.0.1:7801', city: '广州' };
+  return { modelBase: 'http://127.0.0.1:1234', modelName: 'qwen3.5-9b', gatewayBase: 'http://127.0.0.1:7801', city: '广州', embedBase: '', embedModel: 'text-embedding-nomic-embed-text-v1.5' };
 }
 
 const state = {
@@ -590,7 +590,7 @@ function kbHtml() {
     + '<div class="card search-card"><div class="card-head"><h3>检索</h3><span class="tag">' + (state.kbEmbed ? '向量 + 关键词' : '关键词检索') + '</span></div><div class="search-row"><input class="input" id="kbQuery" placeholder="输入关键词，例如：待办" value="' + esc(search.query || '') + '"><button class="btn primary" data-action="kb-search" type="button">检索</button></div>'
     + (state.kbSearchError ? '<div class="form-error kb-search-error">' + esc(state.kbSearchError) + '</div>' : '')
     + searchBody + '<p class="hint" style="margin-top:12px">检索结果只来自当前账号；文档删除后不可恢复。</p></div></div>'
-    + '<p class="footnote">支持纯文本 .txt / .md 文件；单次请求正文不超过 64KB。文档只保存在电脑端数据库，不上传云端。</p>';
+    + '<p class="footnote">支持纯文本 .txt / .md 文件；单次请求正文不超过 64KB。文档只保存在电脑端数据库，不上传云端。上传时会调用向量模型生成片段向量；模型不可用时自动退回关键词检索。</p>';
 }
 
 /* ================= 页面：连接与账号 ================= */
@@ -617,6 +617,8 @@ function settingsHtml() {
     + '<div class="card form-card"><div class="card-head"><h3>连接设置</h3><span class="tag">保存在后端数据库</span></div>'
     + '<div class="field"><label>模型地址</label><input class="input" id="cfgModelBase" value="' + esc(c.modelBase) + '"><small>Java 后端直接调用本机 LM Studio（默认 http://127.0.0.1:1234）。</small></div>'
     + '<div class="field"><label>模型名</label><input class="input" id="cfgModelName" value="' + esc(c.modelName) + '"></div>'
+    + '<div class="field"><label>向量模型地址（可选）</label><input class="input" id="cfgEmbedBase" value="' + esc(c.embedBase || '') + '" placeholder="留空沿用模型地址"><small>知识库向量检索使用的 OpenAI 兼容 /v1/embeddings 服务；留空沿用上面的模型地址。</small></div>'
+    + '<div class="field"><label>向量模型名</label><input class="input" id="cfgEmbedModel" value="' + esc(c.embedModel || '') + '" placeholder="text-embedding-nomic-embed-text-v1.5"><small>LM Studio 里加载的 embedding 模型名；留空则关闭向量检索、只走关键词。</small></div>'
     + '<div class="field"><label>工具网关地址</label><input class="input" id="cfgGatewayBase" value="' + esc(c.gatewayBase) + '"><small>Node 工具网关保留在 backend/tool-gateway，只负责天气/附近场所。</small></div>'
     + '<div class="field"><label>城市</label><input class="input" id="cfgCity" value="' + esc(c.city) + '"><small>天气查询使用；留空时默认广州。</small></div>'
     + '<div class="actions"><button class="btn primary" data-action="save-settings" type="button">保存</button><button class="btn ghost" data-action="test-settings" type="button">保存并自检</button></div>'
@@ -886,7 +888,7 @@ async function onKbFileChange(input) {
 
 async function saveKbModal() {
   if (!state.kbModal) return;
-  const title = ($('kbTitle') && $('kbTitle').value || '').trim();
+    const title = ($('kbTitle') && $('kbTitle').value || '').trim();
   const text = $('kbText') ? $('kbText').value : '';
   if (!text.trim()) { showKbError('内容不能为空'); return; }
   if (Array.from(title).length > 100) { showKbError('标题最多 100 字'); return; }
@@ -898,7 +900,7 @@ async function saveKbModal() {
     closeModal();
     state.kbNotice = '';
     state.kbSearchError = '';
-    toast('已上传，共 ' + ((r.doc && r.doc.chunks) || 0) + ' 段');
+    toast('已上传，共 ' + ((r.doc && r.doc.chunks) || 0) + ' 段' + (r.doc && r.doc.embedded ? '（已生成向量 ' + r.doc.embedded + ' 段）' : '（无向量，关键词检索）'));
     await loadKb();
     if (state.page === 'kb') renderPage();
   } else {
@@ -938,18 +940,21 @@ async function deleteKbDoc(id) {
 /* ================= 设置 / 账号 ================= */
 
 function readSettingsForm() {
-  return {
-    modelBase: ($('cfgModelBase') && $('cfgModelBase').value || '').trim(),
-    modelName: ($('cfgModelName') && $('cfgModelName').value || '').trim(),
-    gatewayBase: ($('cfgGatewayBase') && $('cfgGatewayBase').value || '').trim(),
-    city: ($('cfgCity') && $('cfgCity').value || '').trim()
-  };
-}
+    return {
+      modelBase: ($('cfgModelBase') && $('cfgModelBase').value || '').trim(),
+      modelName: ($('cfgModelName') && $('cfgModelName').value || '').trim(),
+      gatewayBase: ($('cfgGatewayBase') && $('cfgGatewayBase').value || '').trim(),
+      city: ($('cfgCity') && $('cfgCity').value || '').trim(),
+      embedBase: ($('cfgEmbedBase') && $('cfgEmbedBase').value || '').trim(),
+      embedModel: ($('cfgEmbedModel') && $('cfgEmbedModel').value || '').trim()
+    };
+  }
 
-function validateSettingsForm(f) {
-  if (!/^https?:\/\/.+/.test(f.modelBase)) return '模型服务地址要以 http:// 开头';
-  if (!/^https?:\/\/.+/.test(f.gatewayBase)) return '工具网关地址要以 http:// 开头';
-  if (!f.modelName) return '模型名不能为空';
+  function validateSettingsForm(f) {
+    if (!/^https?:\/\/.+/.test(f.modelBase)) return '模型服务地址要以 http:// 开头';
+    if (!/^https?:\/\/.+/.test(f.gatewayBase)) return '工具网关地址要以 http:// 开头';
+    if (f.embedBase && !/^https?:\/\/.+/.test(f.embedBase)) return '向量模型地址要以 http:// 开头，或留空沿用模型地址';
+    if (!f.modelName) return '模型名不能为空';
   return '';
 }
 
@@ -957,7 +962,7 @@ async function saveSettings() {
   const f = readSettingsForm();
   const err = validateSettingsForm(f);
   if (err) { toast(err); return false; }
-  const r = await api('settings', { method: 'PUT', body: { modelBase: f.modelBase.replace(/\/+$/, ''), modelName: f.modelName, gatewayBase: f.gatewayBase.replace(/\/+$/, ''), city: f.city || '广州' } });
+    const r = await api('settings', { method: 'PUT', body: { modelBase: f.modelBase.replace(/\/+$/, ''), modelName: f.modelName, gatewayBase: f.gatewayBase.replace(/\/+$/, ''), city: f.city || '广州', embedBase: f.embedBase.replace(/\/+$/, ''), embedModel: f.embedModel } });
   if (!r.ok) { toast(r.error || '保存失败'); return false; }
   state.settings = r.settings;
   renderTopbar();

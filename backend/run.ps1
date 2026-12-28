@@ -68,7 +68,7 @@ if (-not $gatewayBusy) {
 
 $modelBusy = [bool](Get-NetTCPConnection -LocalPort 1234 -State Listen -ErrorAction SilentlyContinue)
 if (-not $modelBusy) {
-    Write-Host "[run] WARNING: LM Studio is not listening on 1234. Start it and load the model; advice needs it."
+    Write-Host "[run] WARNING: LM Studio is not listening on 1234. Load the chat model and the embedding model; advice and vector search need them."
 }
 
 $env:CATALINA_HOME = $TomcatHome

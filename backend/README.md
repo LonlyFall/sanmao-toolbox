@@ -35,12 +35,21 @@ backend/
 - JDK 21
 - Maven 3.9+
 - Tomcat 11（Servlet 6.1；`jakarta.servlet-api` 由容器提供）
-- 本地模型：OpenAI 兼容的 `/v1/chat/completions`，默认 LM Studio `http://127.0.0.1:1234`，模型 `qwen3.5-9b`
+- 本地模型：OpenAI 兼容的 `/v1/chat/completions` 与 `/v1/embeddings`，默认 LM Studio `http://127.0.0.1:1234`；
+  对话模型 `qwen3.5-9b`，向量模型 `text-embedding-nomic-embed-text-v1.5`
 - 工具网关：`backend/tool-gateway`，默认 `http://127.0.0.1:7801`（见其 README）
 
 ## 启动
 
 先确认模型服务已启动（例如 LM Studio 已加载 `qwen3.5-9b` 并在 1234 监听），然后：
+
+```powershell
+lms server start --port 1234
+lms load qwen3.5-9b --identifier qwen3.5-9b -y
+lms load text-embedding-nomic-embed-text-v1.5 --identifier text-embedding-nomic-embed-text-v1.5 -y
+```
+
+`lms` 是 LM Studio 自带 CLI（本机位于 `A:\ai\lmstudio\bin\lms.exe`，已在 PATH）。向量模型未加载时知识库仍可上传/检索，只是自动回退关键词模式。
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File backend\run.ps1
@@ -93,8 +102,10 @@ $env:MMBOX_GATEWAY_BASE = "http://127.0.0.1:7801"
 | `MMBOX_MODEL_NAME` | `qwen3.5-9b` | 模型名默认值 |
 | `MMBOX_GATEWAY_BASE` | `http://127.0.0.1:7801` | 工具网关地址默认值 |
 | `MMBOX_CITY` | `广州` | 默认城市 |
+| `MMBOX_EMBED_BASE`（兼容 `EMBED_BASE`） | 空（沿用 `modelBase`） | 向量服务地址，调用其 `/v1/embeddings` |
+| `MMBOX_EMBED_MODEL`（兼容 `EMBED_MODEL`） | `text-embedding-nomic-embed-text-v1.5` | 向量模型名；留空则关闭向量检索、只走关键词 |
 
-默认值只在首次初始化时写入 `app_settings` 表；之后以 PC Web「连接与账号」保存的设置为准（模型地址、模型名、工具网关地址、城市）。
+默认值只在首次初始化时写入 `app_settings` 表；之后以 PC Web「连接与账号」保存的设置为准（模型地址、模型名、工具网关地址、城市、向量模型地址、向量模型名）。
 
 数据库与建表脚本：`database/schema.sql`、`database/users.db`（`*.db*` 已 gitignore）。表：
 `users`、`sessions`、`place_alias`、`kb_doc`、`kb_chunk`、`lexicon_state`、`lexicon_entry`、`todos`、`app_settings`。
@@ -112,18 +123,29 @@ $env:MMBOX_GATEWAY_BASE = "http://127.0.0.1:7801"
 | 账号 | `POST /api/register`、`POST /api/login`、`POST /api/logout`、`GET /api/me` | 注册、登录、退出、当前用户（附带 aliases） |
 | 地点词典 | `GET /api/lexicon`、`POST /api/lexicon/entries`、`PUT|POST /api/lexicon/entries/{id}`、`DELETE /api/lexicon/entries/{id}?base_version=` | 整包快照 + 乐观并发；上限 500 条 / 64KB |
 | 地点别名（旧兼容） | `GET/POST /api/aliases`、`DELETE /api/aliases/{id}` | 读写同一份词典数据 |
-| 知识库 | `GET /api/kb/documents`、`POST /api/kb/documents`、`POST /api/kb/search`、`DELETE /api/kb/documents/{id}` | 上传纯文本、切片、关键词检索、删除 |
+| 知识库 | `GET /api/kb/documents`、`POST /api/kb/documents`、`POST /api/kb/search`、`DELETE /api/kb/documents/{id}` | 上传纯文本、切片、批量 embedding、Float32 向量存储、余弦检索（失败回退关键词）、删除 |
 | 待办 | `GET/POST /api/todos`、`GET/PUT/DELETE /api/todos/{id}`、`POST /api/todos/{id}/toggle` | CRUD 与完成状态 |
 | 智能建议 | `POST /api/todos/{id}/advice` | 模型 + 天气工具生成建议，写回该待办 |
 | 示例数据 | `POST/DELETE /api/todos/demo` | 添加 / 清除 14 条演示待办 |
 | 统计 | `GET /api/stats` | 完成率、超期、分类完成情况（按账号） |
 | 一句话建单 | `POST /api/parse`（body `{inputText}`）、`POST /v1/todo/parse`（移动兼容，`{input_text, lexicon?}`） | 返回 `todo-parse-v0.1` 结构；`/api/parse` 还包一层 `data` |
-| 设置与自检 | `GET/PUT /api/settings`、`POST /api/self-check` | 后端连接设置、模型/网关连通性检查 |
+| 设置与自检 | `GET/PUT /api/settings`、`POST /api/self-check` | 后端连接设置（含 `embedBase`/`embedModel`）、模型/网关连通性检查 |
 | 工具代理 | `POST /tools/get_weather`、`GET /api/location/nearby` | 代理到 Node 工具网关；附近场所需要登录 |
 | 健康检查 | `GET /health`、`GET /api/health` | 返回角色、context、数据库路径、日期 |
 
 完整用户/词典/知识库 API 说明见 [docs/USER-API.md](../docs/USER-API.md)，智能建议与解析的契约见
 [contract.md](../contract.md) 与 `tools/schemas/todo-parse-v0.1.json`。
+
+## 知识库向量检索
+
+- 上传文档时按 300 字切片（50 字重叠），每 32 段为一批调用 `POST {embedBase}/v1/embeddings`，把每段向量按
+  **Float32 小端 BLOB** 写入 `kb_chunk.embedding`；返回 `{doc:{id, chunks, embedded}}`。
+- 检索时先把 query 向量化，对当前账号所有片段计算余弦相似度并按分数降序返回（`mode:"vector"`）；
+  排序/过滤始终带 `user_id`。
+- 自动降级：向量模型未加载、请求超时/非 2xx、响应格式不对、片段没有向量（例如旧数据或在关闭向量时上传的文档）时，
+  该片段或整次检索回退中文二元词关键词检索（`mode:"keyword"`），上传不会失败（`embedded:0`）。
+- 列表接口的 `embed` 字段表示当前是否启用向量模型；可在 PC Web「连接与账号」配置向量模型地址/模型名，
+  或使用上表环境变量作为初始默认值。当前本机模型维度为 768（每条 BLOB 3072 字节）。
 
 ## 移动 App 兼容
 
@@ -137,6 +159,8 @@ $env:MMBOX_GATEWAY_BASE = "http://127.0.0.1:7801"
 实现完成后已做三层验证（脚本位于本地临时目录，不提交）：
 
 - Java HTTP 接口测试：设置、注册/登录、待办 CRUD/建议/统计/示例、一句话解析、词典 CRUD、知识库上传/检索/删除。
+- 向量专项：1/3/40 段文档向量化（40 段走 32+8 两批）、语义命中与余弦排序、关闭向量模型与 embedding 地址不可达时回退关键词、
+  跨用户隔离、7801 代理向量检索、数据库 BLOB 长度 3072 字节（768 维）。
 - Puppeteer 真实浏览器 E2E（PC Web）：加载、设置保存与自检、登录、待办新建/建议/换一条/完成/删除、一句话建单、
   统计、刷新持久化、词典 CRUD、知识库上传/检索/删除、退出登录；控制台错误 0、异常 HTTP 响应 0。
 - 移动端兼容测试：经 7801 网关代理完成登录、/api/me、词典、知识库、解析、天气、附近场所鉴权。

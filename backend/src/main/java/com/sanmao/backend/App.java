@@ -21,7 +21,7 @@ public final class App {
         settings.initDefaults();
         auth = new AuthService();
         lexicon = new LexiconService();
-        kb = new KbService();
+        kb = new KbService(settings);
         todos = new TodoService();
         advice = new AdviceService(settings, todos);
         parse = new ParseService();

@@ -19,6 +19,11 @@ public final class AppConfig {
         return fallback;
     }
 
+    private static String env(String key, String fallback) {
+        String v = System.getenv(key);
+        return v != null && !v.isBlank() ? v.trim() : fallback;
+    }
+
     public static Path home() {
         String h = value("home", System.getProperty("user.dir"));
         return Paths.get(h).toAbsolutePath().normalize();
@@ -44,5 +49,20 @@ public final class AppConfig {
 
     public static String defaultCity() {
         return value("city", "广州");
+    }
+
+    /** 向量模型地址；留空代表沿用 modelBase（旧的 EMBED_BASE 环境变量也兼容）。 */
+    public static String defaultEmbedBase() {
+        String base = value("embed.base", "");
+        if (base.isBlank()) base = env("EMBED_BASE", "");
+        return base.replaceAll("/+$", "");
+    }
+
+    /** 向量模型名；旧 EMBED_MODEL 环境变量也兼容，未配置时使用本地 embedding 模型。 */
+    public static String defaultEmbedModel() {
+        String model = value("embed.model", "");
+        if (model.isBlank()) model = env("EMBED_MODEL", "");
+        if (model.isBlank()) model = "text-embedding-nomic-embed-text-v1.5";
+        return model;
     }
 }
